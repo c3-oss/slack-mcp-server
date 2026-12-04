@@ -43,6 +43,13 @@ func TestUnitMessageWritePermissions(t *testing.T) {
 	args["channel_id"] = "C456"
 	_, err = h.ConversationsEditMessageHandler(t.Context(), req)
 	require.ErrorContains(t, err, "text or blocks")
+	args["text"] = "   "
+	_, err = h.ConversationsEditMessageHandler(t.Context(), req)
+	require.ErrorContains(t, err, "text or blocks")
+	args["text"] = "---"
+	_, err = h.ConversationsEditMessageHandler(t.Context(), req)
+	require.ErrorContains(t, err, "empty message")
+	delete(args, "text")
 	args["timestamp"] = "invalid"
 	_, err = h.ConversationsDeleteMessageHandler(t.Context(), req)
 	require.ErrorContains(t, err, "timestamp")

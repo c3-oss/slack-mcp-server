@@ -349,12 +349,16 @@ func (ch *ConversationsHandler) ConversationsEditMessageHandler(ctx context.Cont
 	if err != nil {
 		return nil, err
 	}
-	if params.text == "" && len(params.blocks) == 0 {
+	if strings.TrimSpace(params.text) == "" && len(params.blocks) == 0 {
 		return nil, errors.New("at least one of text or blocks must be provided")
 	}
 	rendered, err := ch.renderMessage(params)
 	if err != nil {
 		return nil, err
+	}
+	// An empty blocks array on chat.update strips the message's blocks.
+	if len(rendered.blocks) == 0 && rendered.initialComment == "" {
+		return nil, errors.New("text renders to an empty message")
 	}
 	channel, ts, _, err = ch.apiProvider.Slack().UpdateMessageContext(ctx, channel, ts, rendered.options...)
 	if err != nil {
