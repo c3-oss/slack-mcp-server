@@ -33,6 +33,11 @@ func main() {
 
 	if enabledToolsFlag == "" {
 		enabledToolsFlag = os.Getenv("SLACK_MCP_ENABLED_TOOLS")
+	} else {
+		// Runtime write policies use the same explicit tool list as registration.
+		if err := os.Setenv("SLACK_MCP_ENABLED_TOOLS", enabledToolsFlag); err != nil {
+			panic(err)
+		}
 	}
 
 	var enabledTools []string
@@ -51,31 +56,10 @@ func main() {
 	}
 	defer logger.Sync()
 
-	addMessageToolEnv := os.Getenv("SLACK_MCP_ADD_MESSAGE_TOOL")
-	err = validateToolConfig(addMessageToolEnv)
-	if err != nil {
-		logger.Fatal("error in SLACK_MCP_ADD_MESSAGE_TOOL",
-			zap.String("context", "console"),
-			zap.Error(err),
-		)
-	}
-
-	forwardMessageToolEnv := os.Getenv("SLACK_MCP_FORWARD_MESSAGE_TOOL")
-	err = validateToolConfig(forwardMessageToolEnv)
-	if err != nil {
-		logger.Fatal("error in SLACK_MCP_FORWARD_MESSAGE_TOOL",
-			zap.String("context", "console"),
-			zap.Error(err),
-		)
-	}
-
-	draftsToolEnv := os.Getenv("SLACK_MCP_DRAFTS_TOOL")
-	err = validateToolConfig(draftsToolEnv)
-	if err != nil {
-		logger.Fatal("error in SLACK_MCP_DRAFTS_TOOL",
-			zap.String("context", "console"),
-			zap.Error(err),
-		)
+	for _, env := range []string{"SLACK_MCP_ADD_MESSAGE_TOOL", "SLACK_MCP_EDIT_MESSAGE_TOOL", "SLACK_MCP_DELETE_MESSAGE_TOOL", "SLACK_MCP_FORWARD_MESSAGE_TOOL", "SLACK_MCP_DRAFTS_TOOL"} {
+		if err := validateToolConfig(os.Getenv(env)); err != nil {
+			logger.Fatal("invalid channel policy", zap.String("env", env), zap.Error(err))
+		}
 	}
 
 	err = server.ValidateEnabledTools(enabledTools)

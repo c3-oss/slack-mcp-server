@@ -309,6 +309,72 @@ func (ch *ConversationsHandler) ConversationsAddMessageHandler(ctx context.Conte
 	return mcp.NewToolResultText(fmt.Sprintf("Successfully posted message to channel %s (ts=%s)", respChannel, respTimestamp)), nil
 }
 
+func (ch *ConversationsHandler) authorizedMessageChannel(ctx context.Context, request mcp.CallToolRequest, name, env string) (string, error) {
+	policy, err := writeToolPolicy(name, env)
+	if err != nil {
+		return "", err
+	}
+	channel := strings.TrimSpace(request.GetString("channel_id", ""))
+	if channel == "" {
+		return "", errors.New("channel_id is required")
+	}
+	channel, err = ch.resolveChannelID(ctx, channel)
+	if err != nil {
+		return "", err
+	}
+	if !isChannelAllowedForConfig(channel, policy) {
+		return "", fmt.Errorf("%s tool is not allowed for channel %q, applied policy: %s", name, channel, policy)
+	}
+	return channel, nil
+}
+
+func (ch *ConversationsHandler) messageTarget(ctx context.Context, request mcp.CallToolRequest, name, env string) (string, string, error) {
+	if ready, err := ch.apiProvider.IsReady(); !ready {
+		return "", "", err
+	}
+	ts := request.GetString("timestamp", "")
+	if !slackMessageTimestampPattern.MatchString(ts) {
+		return "", "", errors.New("timestamp must use Slack's 1234567890.123456 format")
+	}
+	channel, err := ch.authorizedMessageChannel(ctx, request, name, env)
+	return channel, ts, err
+}
+
+func (ch *ConversationsHandler) ConversationsEditMessageHandler(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	channel, ts, err := ch.messageTarget(ctx, request, "conversations_edit_message", "SLACK_MCP_EDIT_MESSAGE_TOOL")
+	if err != nil {
+		return nil, err
+	}
+	params, err := ch.parseMessageContent(request)
+	if err != nil {
+		return nil, err
+	}
+	if params.text == "" && len(params.blocks) == 0 {
+		return nil, errors.New("at least one of text or blocks must be provided")
+	}
+	rendered, err := ch.renderMessage(params)
+	if err != nil {
+		return nil, err
+	}
+	channel, ts, _, err = ch.apiProvider.Slack().UpdateMessageContext(ctx, channel, ts, rendered.options...)
+	if err != nil {
+		return nil, err
+	}
+	return mcp.NewToolResultText(fmt.Sprintf("Edited message in channel %s (ts=%s)", channel, ts)), nil
+}
+
+func (ch *ConversationsHandler) ConversationsDeleteMessageHandler(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	channel, ts, err := ch.messageTarget(ctx, request, "conversations_delete_message", "SLACK_MCP_DELETE_MESSAGE_TOOL")
+	if err != nil {
+		return nil, err
+	}
+	channel, ts, err = ch.apiProvider.Slack().DeleteMessageContext(ctx, channel, ts)
+	if err != nil {
+		return nil, err
+	}
+	return mcp.NewToolResultText(fmt.Sprintf("Deleted message in channel %s (ts=%s)", channel, ts)), nil
+}
+
 // ConversationsForwardMessageHandler forwards a message using Slack's native
 // share attachment rather than posting or unfurling its permalink.
 func (ch *ConversationsHandler) ConversationsForwardMessageHandler(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -1764,10 +1830,6 @@ func isChannelAllowedForConfig(channel, config string) bool {
 	return isNegated
 }
 
-func isChannelAllowed(channel string) bool {
-	return isChannelAllowedForConfig(channel, os.Getenv("SLACK_MCP_ADD_MESSAGE_TOOL"))
-}
-
 func isTruthyEnv(name string) bool {
 	switch strings.ToLower(strings.TrimSpace(os.Getenv(name))) {
 	case "true", "1", "yes":
@@ -2115,35 +2177,9 @@ func (ch *ConversationsHandler) parseParamsToolConversations(ctx context.Context
 }
 
 func (ch *ConversationsHandler) parseParamsToolAddMessage(ctx context.Context, request mcp.CallToolRequest) (*addMessageParams, error) {
-	toolConfig := os.Getenv("SLACK_MCP_ADD_MESSAGE_TOOL")
-	enabledTools := os.Getenv("SLACK_MCP_ENABLED_TOOLS")
-
-	if toolConfig == "" {
-		if !strings.Contains(enabledTools, "conversations_add_message") {
-			ch.logger.Error("Add-message tool disabled by default")
-			return nil, errors.New(
-				"by default, the conversations_add_message tool is disabled to guard Slack workspaces against accidental spamming. " +
-					"To enable it, set the SLACK_MCP_ADD_MESSAGE_TOOL environment variable to true, 1, or comma separated list of channels " +
-					"to limit where the MCP can post messages, e.g. 'SLACK_MCP_ADD_MESSAGE_TOOL=C1234567890,D0987654321', 'SLACK_MCP_ADD_MESSAGE_TOOL=!C1234567890' " +
-					"to enable all except one or 'SLACK_MCP_ADD_MESSAGE_TOOL=true' for all channels and DMs",
-			)
-		}
-		toolConfig = "true"
-	}
-
-	channel := request.GetString("channel_id", "")
-	if channel == "" {
-		ch.logger.Error("channel_id missing in add-message params")
-		return nil, errors.New("channel_id must be a string")
-	}
-	channel, err := ch.resolveChannelID(ctx, channel)
+	channel, err := ch.authorizedMessageChannel(ctx, request, addMessageToolForGate, addMessageToolEnv)
 	if err != nil {
-		ch.logger.Error("Channel not found", zap.String("channel", channel), zap.Error(err))
 		return nil, err
-	}
-	if !isChannelAllowed(channel) {
-		ch.logger.Warn("Add-message tool not allowed for channel", zap.String("channel", channel), zap.String("policy", toolConfig))
-		return nil, fmt.Errorf("conversations_add_message tool is not allowed for channel %q, applied policy: %s", channel, toolConfig)
 	}
 
 	threadTs := request.GetString("thread_ts", "")
@@ -2152,6 +2188,23 @@ func (ch *ConversationsHandler) parseParamsToolAddMessage(ctx context.Context, r
 		return nil, errors.New("thread_ts must be a valid timestamp in format 1234567890.123456")
 	}
 
+	params, err := ch.parseMessageContent(request)
+	if err != nil {
+		return nil, err
+	}
+	params.channel = channel
+	params.threadTs = threadTs
+	params.files, err = validateUploadPaths(request.GetStringSlice("file_paths", nil))
+	if err != nil {
+		return nil, err
+	}
+	if params.text == "" && params.blocks == nil && len(params.files) == 0 {
+		return nil, errors.New("at least one of text, blocks, or file_paths must be provided")
+	}
+	return params, nil
+}
+
+func (ch *ConversationsHandler) parseMessageContent(request mcp.CallToolRequest) (*addMessageParams, error) {
 	msgText := request.GetString("text", "")
 	if msgText == "" {
 		// Backward compatibility with "payload" parameter
@@ -2195,25 +2248,7 @@ func (ch *ConversationsHandler) parseParamsToolAddMessage(ctx context.Context, r
 		}
 	}
 
-	files, err := validateUploadPaths(request.GetStringSlice("file_paths", nil))
-	if err != nil {
-		ch.logger.Error("Invalid file_paths", zap.Error(err))
-		return nil, err
-	}
-
-	if msgText == "" && blocks == nil && len(files) == 0 {
-		ch.logger.Error("Message text, blocks, and files all missing")
-		return nil, errors.New("at least one of text, blocks, or file_paths must be provided")
-	}
-
-	return &addMessageParams{
-		channel:     channel,
-		threadTs:    threadTs,
-		text:        msgText,
-		contentType: contentType,
-		blocks:      blocks,
-		files:       files,
-	}, nil
+	return &addMessageParams{text: msgText, contentType: contentType, blocks: blocks}, nil
 }
 
 func (ch *ConversationsHandler) parseParamsToolForwardMessage(ctx context.Context, request mcp.CallToolRequest) (*forwardMessageParams, error) {

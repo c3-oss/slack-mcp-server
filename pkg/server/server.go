@@ -28,6 +28,8 @@ const (
 	ToolConversationsHistory        = "conversations_history"
 	ToolConversationsReplies        = "conversations_replies"
 	ToolConversationsAddMessage     = "conversations_add_message"
+	ToolConversationsEditMessage    = "conversations_edit_message"
+	ToolConversationsDeleteMessage  = "conversations_delete_message"
 	ToolConversationsForwardMessage = "conversations_forward_message"
 	ToolReactionsAdd                = "reactions_add"
 	ToolReactionsRemove             = "reactions_remove"
@@ -58,6 +60,8 @@ var ValidToolNames = []string{
 	ToolConversationsHistory,
 	ToolConversationsReplies,
 	ToolConversationsAddMessage,
+	ToolConversationsEditMessage,
+	ToolConversationsDeleteMessage,
 	ToolConversationsForwardMessage,
 	ToolReactionsAdd,
 	ToolReactionsRemove,
@@ -137,6 +141,21 @@ func isFilesUploadEnabled() bool {
 		return true
 	default:
 		return false
+	}
+}
+
+func messageContentOptions() []mcp.ToolOption {
+	return []mcp.ToolOption{
+		mcp.WithString("text",
+			mcp.Description("Message text in specified content_type format. Example: 'Hello, world!' for text/plain or '# Hello, world!' for text/markdown."),
+		),
+		mcp.WithString("content_type",
+			mcp.DefaultString("text/markdown"),
+			mcp.Description("Content type of the message. Default is 'text/markdown'. Allowed values: 'text/markdown', 'text/plain'. Ignored when blocks is provided."),
+		),
+		mcp.WithString("blocks",
+			mcp.Description("Raw Slack Block Kit JSON array for rich message formatting (rich_text lists, code blocks, etc.). When provided, this takes precedence over text/content_type for rendering. The text parameter can supply the notification fallback text."),
+		),
 	}
 }
 
@@ -227,19 +246,25 @@ func NewMCPServer(provider *provider.ApiProvider, logger *zap.Logger, enabledToo
 			mcp.WithString("thread_ts",
 				mcp.Description("Unique identifier of either a thread's parent message or a message in the thread_ts must be the timestamp in format 1234567890.123456 of an existing message with 0 or more replies. Optional, if not provided the message will be added to the channel itself, otherwise it will be added to the thread."),
 			),
-			mcp.WithString("text",
-				mcp.Description("Message text in specified content_type format. Example: 'Hello, world!' for text/plain or '# Hello, world!' for text/markdown."),
-			),
-			mcp.WithString("content_type",
-				mcp.DefaultString("text/markdown"),
-				mcp.Description("Content type of the message. Default is 'text/markdown'. Allowed values: 'text/markdown', 'text/plain'. Ignored when blocks is provided."),
-			),
-			mcp.WithString("blocks",
-				mcp.Description("Raw Slack Block Kit JSON array for rich message formatting (rich_text lists, code blocks, etc.). When provided, this takes precedence over text/content_type for rendering. Without file_paths, the text parameter becomes the notification fallback text."),
-			),
 		}
+		messageToolOptions = append(messageToolOptions, messageContentOptions()...)
 		messageToolOptions = append(messageToolOptions, filesUploadToolOptions()...)
 		s.AddTool(mcp.NewTool(ToolConversationsAddMessage, messageToolOptions...), conversationsHandler.ConversationsAddMessageHandler)
+	}
+
+	messageTargetOptions := []mcp.ToolOption{
+		mcp.WithDestructiveHintAnnotation(true),
+		mcp.WithString("channel_id", mcp.Required(), mcp.Description("Channel ID or a conversation name beginning with # or @.")),
+		mcp.WithString("timestamp", mcp.Required(), mcp.Description("Exact timestamp of the message to change, including for thread replies (1234567890.123456).")),
+	}
+	if shouldAddTool(ToolConversationsEditMessage, enabledTools, "SLACK_MCP_EDIT_MESSAGE_TOOL") {
+		options := append(messageTargetOptions, mcp.WithTitleAnnotation("Edit Message"), mcp.WithDescription("Replace the text or blocks of an existing Slack message."))
+		options = append(options, messageContentOptions()...)
+		s.AddTool(mcp.NewTool(ToolConversationsEditMessage, options...), conversationsHandler.ConversationsEditMessageHandler)
+	}
+	if shouldAddTool(ToolConversationsDeleteMessage, enabledTools, "SLACK_MCP_DELETE_MESSAGE_TOOL") {
+		options := append(messageTargetOptions, mcp.WithTitleAnnotation("Delete Message"), mcp.WithDescription("Delete an existing Slack message."))
+		s.AddTool(mcp.NewTool(ToolConversationsDeleteMessage, options...), conversationsHandler.ConversationsDeleteMessageHandler)
 	}
 
 	// Native forwarding relies on the internal chat.shareMessage endpoint and
