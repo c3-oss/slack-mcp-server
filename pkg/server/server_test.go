@@ -8,6 +8,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/c3-oss/slack-mcp-server/pkg/provider"
 	"github.com/mark3labs/mcp-go/client"
 	"github.com/mark3labs/mcp-go/client/transport"
 	"github.com/mark3labs/mcp-go/mcp"
@@ -98,6 +99,8 @@ func TestValidToolNames(t *testing.T) {
 			ToolConversationsReplies:        true,
 			ToolConversationsAddMessage:     true,
 			ToolConversationsForwardMessage: true,
+			ToolConversationsEditMessage:    true,
+			ToolConversationsDeleteMessage:  true,
 			ToolReactionsAdd:                true,
 			ToolReactionsRemove:             true,
 			ToolAttachmentGetData:           true,
@@ -561,4 +564,26 @@ func TestShouldAddTool_Matrix(t *testing.T) {
 			assert.Equal(t, tt.expected, result)
 		})
 	}
+}
+
+func TestUnitMessageToolRegistration(t *testing.T) {
+	t.Setenv("SLACK_MCP_XOXP_TOKEN", "demo")
+	t.Setenv("SLACK_MCP_ADD_MESSAGE_TOOL", "")
+	t.Setenv("SLACK_MCP_EDIT_MESSAGE_TOOL", "")
+	t.Setenv("SLACK_MCP_DELETE_MESSAGE_TOOL", "")
+	logger := zap.NewNop()
+	p := provider.New("stdio", logger)
+	registered := func(names ...string) map[string]*server.ServerTool {
+		return NewMCPServer(p, logger, names).server.ListTools()
+	}
+	tools := registered()
+	assert.NotContains(t, tools, ToolConversationsEditMessage)
+	assert.NotContains(t, tools, ToolConversationsDeleteMessage)
+	t.Setenv("SLACK_MCP_EDIT_MESSAGE_TOOL", "C123")
+	tools = registered()
+	assert.Contains(t, tools, ToolConversationsEditMessage)
+	assert.NotContains(t, tools, ToolConversationsDeleteMessage)
+	tools = registered(ToolConversationsDeleteMessage)
+	assert.Contains(t, tools, ToolConversationsDeleteMessage)
+	assert.NotContains(t, tools, ToolConversationsEditMessage)
 }
