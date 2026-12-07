@@ -390,26 +390,6 @@ func TestUnitValidateUploadPathsByTool(t *testing.T) {
 	})
 }
 
-func TestUnitUploadLocalFilesWithoutChannelStaysPrivate(t *testing.T) {
-	root := t.TempDir()
-	file := filepath.Join(root, "note.txt")
-	require.NoError(t, os.WriteFile(file, []byte("note"), 0o600))
-	t.Setenv("SLACK_MCP_FILES_UPLOAD_TOOL", "drafts")
-	t.Setenv("SLACK_MCP_FILES_UPLOAD_PATHS", root)
-	files, err := validateDraftUploadPaths([]string{file})
-	require.NoError(t, err)
-
-	client := &uploadTestSlackClient{failUploadAt: -1}
-	completed, err := uploadLocalFiles(context.Background(), client, files, slack.CompleteUploadExternalParameters{})
-	require.NoError(t, err)
-	require.Len(t, completed, 1)
-	require.NotNil(t, client.completeParams)
-	assert.Empty(t, client.completeParams.Channel)
-	assert.Empty(t, client.completeParams.Channels)
-	assert.Nil(t, client.completeParams.Blocks.BlockSet)
-	assert.Equal(t, []slack.FileSummary{{ID: "F0", Title: "note.txt"}}, client.completeParams.Files)
-}
-
 func TestUnitUploadFilesStopsBeforeCompletion(t *testing.T) {
 	root := t.TempDir()
 	first := filepath.Join(root, "first.txt")

@@ -177,7 +177,7 @@ func draftFilesUploadToolOptions() []mcp.ToolOption {
 	return []mcp.ToolOption{
 		mcp.WithArray("file_paths",
 			mcp.WithStringItems(mcp.Description("Absolute path to a local file inside a directory allowed by SLACK_MCP_FILES_UPLOAD_PATHS.")),
-			mcp.Description("Local files to upload and attach to the draft. The files stay private until the draft is sent. All paths must be absolute and inside an allowed upload directory. Their file IDs are added to file_ids."),
+			mcp.Description("Local files to upload and attach to the draft. The files stay private until the draft is sent. All paths must be absolute and inside an allowed upload directory. Their file IDs are added to file_ids. drafts_update replaces the draft's files with file_ids plus these uploads, so pass the existing FileIDs from drafts_list to keep them. If the draft call fails after the upload, the private uploaded file stays unattached and a retry uploads again. With SLACK_MCP_FILES_UPLOAD_TOOL=drafts a scheduled draft cannot carry files."),
 		),
 	}
 }

@@ -326,7 +326,7 @@ Enable uploads on the existing message tool and list the directories that contai
 }
 ```
 
-To let `drafts_create` and `drafts_update` attach local files without letting `conversations_add_message` upload anything, set `SLACK_MCP_FILES_UPLOAD_TOOL` to `drafts`. The draft tools then accept `file_paths` (same `SLACK_MCP_FILES_UPLOAD_PATHS` allowlist and path checks). The upload names no channel, so the files stay private until the draft is sent; their IDs are added to the draft's `file_ids`.
+To let `drafts_create` and `drafts_update` attach local files without letting `conversations_add_message` upload anything, set `SLACK_MCP_FILES_UPLOAD_TOOL` to `drafts`. The draft tools then accept `file_paths` (same `SLACK_MCP_FILES_UPLOAD_PATHS` allowlist and path checks). The upload names no channel, so the files stay private until the draft is sent; their IDs are added to the draft's `file_ids`. `drafts_update` replaces the draft's files with `file_ids` plus the uploads, so pass the existing `FileIDs` from `drafts_list` to keep them. If the draft call fails after the upload, the private file stays behind and a retry uploads it again. In this mode a scheduled draft (`date_scheduled`, or an already scheduled draft being updated) cannot carry any file, `file_paths` or `file_ids`, because Slack sends it without review; set `true` to allow that.
 
 **Example 4: Enable native message forwarding**
 

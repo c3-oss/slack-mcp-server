@@ -84,18 +84,59 @@ func NewDraftsHandler(apiProvider *provider.ApiProvider, logger *zap.Logger, con
 		},
 		resolveChannel: convHandler.resolveChannelID,
 		uploadFiles: func(ctx context.Context, files []uploadFile) ([]string, error) {
-			// No channel: the files stay private and only the draft refers to them.
-			uploaded, err := uploadLocalFiles(ctx, apiProvider.Slack(), files, slack.CompleteUploadExternalParameters{})
-			if err != nil {
-				return nil, err
-			}
-			ids := make([]string, 0, len(uploaded))
-			for _, file := range uploaded {
-				ids = append(ids, file.ID)
-			}
-			return ids, nil
+			return uploadPrivateFiles(ctx, apiProvider.Slack(), files)
 		},
 	}
+}
+
+// uploadPrivateFiles uploads validated local files and completes the upload
+// with no channel, thread, comment or blocks, so Slack keeps the files private
+// and only the draft refers to them. It returns the new file IDs.
+func uploadPrivateFiles(ctx context.Context, client provider.SlackAPI, files []uploadFile) ([]string, error) {
+	uploaded, err := uploadLocalFiles(ctx, client, files, slack.CompleteUploadExternalParameters{})
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0, len(uploaded))
+	for _, file := range uploaded {
+		ids = append(ids, file.ID)
+	}
+	return ids, nil
+}
+
+// draftFilePaths reads file_paths for the draft tools. Unlike GetStringSlice it
+// rejects a value that is not an array of strings instead of dropping it.
+func draftFilePaths(request mcp.CallToolRequest) ([]string, error) {
+	raw, ok := request.GetArguments()["file_paths"]
+	if !ok || raw == nil {
+		return nil, nil
+	}
+	switch value := raw.(type) {
+	case []string:
+		return value, nil
+	case []any:
+		paths := make([]string, 0, len(value))
+		for _, item := range value {
+			path, ok := item.(string)
+			if !ok {
+				return nil, errors.New("file_paths must be an array of strings")
+			}
+			paths = append(paths, path)
+		}
+		return paths, nil
+	}
+	return nil, errors.New("file_paths must be an array of strings")
+}
+
+// checkScheduledDraftFiles refuses a scheduled draft that carries a file when
+// uploads are enabled for drafts only (SLACK_MCP_FILES_UPLOAD_TOOL=drafts).
+// Slack sends a scheduled draft without anyone reviewing it, and that mode
+// promises that nothing is posted with a file. It runs before any upload.
+func checkScheduledDraftFiles(toolName string, scheduled bool, files []uploadFile, fileIDs []string) error {
+	if !scheduled || FilesUploadForMessages() || !FilesUploadForDrafts() || (len(files) == 0 && len(fileIDs) == 0) {
+		return nil
+	}
+	return fmt.Errorf("%s refused: a scheduled draft is sent by Slack without review, so with SLACK_MCP_FILES_UPLOAD_TOOL=drafts it cannot carry files (file_paths or file_ids); set it to true to allow this", toolName)
 }
 
 // attachUploads uploads the validated files and appends their IDs to the
@@ -159,7 +200,11 @@ func (h *DraftsHandler) DraftsCreateHandler(ctx context.Context, request mcp.Cal
 	if channel == "" || text == "" {
 		return nil, errors.New("channel_id and text are required parameters")
 	}
-	files, err := validateDraftUploadPaths(request.GetStringSlice("file_paths", nil))
+	paths, err := draftFilePaths(request)
+	if err != nil {
+		return nil, err
+	}
+	files, err := validateDraftUploadPaths(paths)
 	if err != nil {
 		return nil, err
 	}
@@ -174,6 +219,9 @@ func (h *DraftsHandler) DraftsCreateHandler(ctx context.Context, request mcp.Cal
 		if err := checkSchedulingAllowed(channelID); err != nil {
 			return nil, err
 		}
+	}
+	if err := checkScheduledDraftFiles(draftsCreateTool, input.DateScheduled != "", files, input.FileIDs); err != nil {
+		return nil, err
 	}
 
 	if err := h.attachUploads(ctx, &input, files); err != nil {
@@ -206,7 +254,11 @@ func (h *DraftsHandler) DraftsUpdateHandler(ctx context.Context, request mcp.Cal
 	if draftID == "" || lastUpdatedTs == "" || channel == "" || text == "" {
 		return nil, errors.New("draft_id, client_last_updated_ts, channel_id and text are required parameters")
 	}
-	files, err := validateDraftUploadPaths(request.GetStringSlice("file_paths", nil))
+	paths, err := draftFilePaths(request)
+	if err != nil {
+		return nil, err
+	}
+	files, err := validateDraftUploadPaths(paths)
 	if err != nil {
 		return nil, err
 	}
@@ -228,6 +280,9 @@ func (h *DraftsHandler) DraftsUpdateHandler(ctx context.Context, request mcp.Cal
 	}
 
 	input := draftInputFromRequest(request, channelID, text)
+	if err := checkScheduledDraftFiles(draftsUpdateTool, isScheduled(existing), files, input.FileIDs); err != nil {
+		return nil, err
+	}
 	if err := h.attachUploads(ctx, &input, files); err != nil {
 		return nil, err
 	}
