@@ -463,7 +463,7 @@ func forwardCommentTokenElement(token string) (slack.RichTextSectionElement, boo
 	inner := strings.TrimSuffix(strings.TrimPrefix(token, "<"), ">")
 
 	if strings.HasPrefix(inner, "@") {
-		userID := strings.TrimPrefix(inner, "@")
+		userID := strings.SplitN(strings.TrimPrefix(inner, "@"), "|", 2)[0]
 		if slackUserIDPattern.MatchString(userID) {
 			return slack.NewRichTextSectionUserElement(userID, nil), true
 		}
@@ -487,7 +487,7 @@ func forwardCommentTokenElement(token string) (slack.RichTextSectionElement, boo
 	}
 
 	if strings.HasPrefix(inner, "!") {
-		rangeName := strings.TrimPrefix(inner, "!")
+		rangeName := strings.SplitN(strings.TrimPrefix(inner, "!"), "|", 2)[0]
 		switch rangeName {
 		case "channel", "everyone", "here":
 			return slack.NewRichTextSectionBroadcastElement(rangeName), true

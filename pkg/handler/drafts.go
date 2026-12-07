@@ -392,6 +392,10 @@ func draftInputFromRequest(request mcp.CallToolRequest, channelID, text string) 
 	return edge.DraftInput{
 		ChannelID: channelID,
 		Text:      text,
+		// Slack tokens in the text (<@U123>, <#C123>, <!subteam^S123>, <!here>,
+		// <https://example.com|label>) become structured rich-text elements,
+		// the same way conversations_forward_message treats its comment.
+		Blocks:    buildForwardCommentBlocks(text),
 		ThreadTS:  request.GetString("thread_ts", ""),
 		Broadcast: request.GetBool("broadcast", false),
 		FileIDs:   fileIDs,
@@ -400,15 +404,22 @@ func draftInputFromRequest(request mcp.CallToolRequest, channelID, text string) 
 
 // richTextNode is one rich-text element. Elements nests further rich-text nodes.
 type richTextNode struct {
-	Type     string          `json:"type"`
-	Text     string          `json:"text"`
-	URL      string          `json:"url"`
-	Elements json.RawMessage `json:"elements"`
+	Type        string          `json:"type"`
+	Text        string          `json:"text"`
+	URL         string          `json:"url"`
+	UserID      string          `json:"user_id"`
+	ChannelID   string          `json:"channel_id"`
+	UsergroupID string          `json:"usergroup_id"`
+	Range       string          `json:"range"`
+	Elements    json.RawMessage `json:"elements"`
 }
 
-// draftText extracts plain text from rich-text blocks. Text leaves contribute
-// their text, links contribute their text or otherwise their URL, and unknown
-// leaves are skipped. Nesting, including rich_text_list sections, is walked
+// draftText extracts text from rich-text blocks. Text leaves contribute their
+// text, links contribute their text or otherwise their URL, and user, channel,
+// usergroup and broadcast elements are written back as the Slack tokens
+// drafts_create and drafts_update turn into mentions (<@U123>, <#C123>,
+// <!subteam^S123>, <!here>), so a list followed by an update loses nothing.
+// Unknown leaves are skipped. Nesting, including rich_text_list sections, is walked
 // in full.
 func draftText(raw json.RawMessage) string {
 	var text strings.Builder
@@ -433,6 +444,22 @@ func appendRichText(text *strings.Builder, raw json.RawMessage) {
 				text.WriteString(node.Text)
 			} else {
 				text.WriteString(node.URL)
+			}
+		case "user":
+			if node.UserID != "" {
+				text.WriteString("<@" + node.UserID + ">")
+			}
+		case "channel":
+			if node.ChannelID != "" {
+				text.WriteString("<#" + node.ChannelID + ">")
+			}
+		case "usergroup":
+			if node.UsergroupID != "" {
+				text.WriteString("<!subteam^" + node.UsergroupID + ">")
+			}
+		case "broadcast":
+			if node.Range != "" {
+				text.WriteString("<!" + node.Range + ">")
 			}
 		}
 		appendRichText(text, node.Elements)

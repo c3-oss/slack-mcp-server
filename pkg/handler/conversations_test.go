@@ -439,6 +439,19 @@ func TestUnitBuildForwardCommentBlocks(t *testing.T) {
 	})
 }
 
+func TestUnitBuildForwardCommentBlocksAcceptsLabels(t *testing.T) {
+	blocks := buildForwardCommentBlocks("<@U123ABC|alice> <!here|here> <!subteam^S789GHI|team> <#C456DEF|general>")
+	encoded, err := json.Marshal(blocks)
+	require.NoError(t, err)
+	assert.JSONEq(t, `[{"type":"rich_text","elements":[{"type":"rich_text_section","elements":[{"type":"user","user_id":"U123ABC"},{"type":"text","text":" "},{"type":"broadcast","range":"here"},{"type":"text","text":" "},{"type":"usergroup","usergroup_id":"S789GHI"},{"type":"text","text":" "},{"type":"channel","channel_id":"C456DEF"}]}]}]`, string(encoded))
+
+	// An unknown broadcast range with a label stays literal text.
+	blocks = buildForwardCommentBlocks("<!everyone2|x>")
+	encoded, err = json.Marshal(blocks)
+	require.NoError(t, err)
+	assert.JSONEq(t, `[{"type":"rich_text","elements":[{"type":"rich_text_section","elements":[{"type":"text","text":"<!everyone2|x>"}]}]}]`, string(encoded))
+}
+
 func TestUnitParseFlexibleDate(t *testing.T) {
 	tests := []struct {
 		name     string

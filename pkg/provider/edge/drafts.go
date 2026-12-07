@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/slack-go/slack"
 )
 
 // DraftTimestamp accepts Slack timestamps encoded as either JSON strings or numbers.
@@ -72,6 +73,10 @@ type DraftInput struct {
 	Broadcast     bool
 	FileIDs       []string
 	DateScheduled string
+	// Blocks, when set, replaces the single plain-text rich_text section that
+	// is otherwise built from Text. Callers use it for structured elements such
+	// as user, channel and usergroup mentions.
+	Blocks []slack.Block
 }
 
 func padDraftTs(ts string) string {
@@ -101,7 +106,10 @@ type richTextBlock struct {
 // only shows an API-created draft in the conversation composer (not just the
 // drafts list) when the request has this shape.
 func draftForm(in DraftInput, reason string) (url.Values, error) {
-	blocks := []richTextBlock{{Type: "rich_text", Elements: []richTextSection{{Type: "rich_text_section", Elements: []richTextElement{{Type: "text", Text: in.Text}}}}}}
+	var blocks any = []richTextBlock{{Type: "rich_text", Elements: []richTextSection{{Type: "rich_text_section", Elements: []richTextElement{{Type: "text", Text: in.Text}}}}}}
+	if len(in.Blocks) > 0 {
+		blocks = in.Blocks
+	}
 	destination := DraftDestination{ChannelID: in.ChannelID}
 	if in.ThreadTS != "" {
 		destination.ThreadTS, destination.Broadcast = in.ThreadTS, in.Broadcast
