@@ -268,7 +268,7 @@ Clear every completed To-do. This removes all items with `state="completed"`.
 - **Parameters:** None.
 
 ### 20. drafts_list
-List the authenticated user's unsent message drafts. Returns CSV with columns `DraftID`, `ChannelID`, `ChannelName`, `ThreadTs`, `Broadcast`, `Text`, `FileIDs`, `LastUpdatedTs`, `DateScheduled`, `DateCreated`, `IsSent`. Each destination is its own row, and the draft-level columns are repeated on every destination row. A draft with no destinations produces one row with empty `ChannelID`, `ChannelName`, and `ThreadTs` and `Broadcast` false. Use `DraftID` and `LastUpdatedTs` for `drafts_update` and `drafts_delete`.
+List the authenticated user's unsent message drafts. Returns CSV with columns `DraftID`, `ChannelID`, `ChannelName`, `ThreadTs`, `Broadcast`, `Text`, `FileIDs`, `LastUpdatedTs`, `DateScheduled`, `DateCreated`, `IsSent`. Each destination is its own row, and the draft-level columns are repeated on every destination row. A draft with no destinations produces one row with empty `ChannelID`, `ChannelName`, and `ThreadTs` and `Broadcast` false. User, channel, user group and `@here`/`@channel`/`@everyone` mentions in `Text` are written as the Slack tokens `<@U…>`, `<#C…>`, `<!subteam^S…>` and `<!here>`; links keep their label, or their URL when they have none. Use `DraftID` and `LastUpdatedTs` for `drafts_update` and `drafts_delete`.
 
 `limit` is the maximum number of drafts to return. Later pages are requested until that maximum is reached, Slack returns no further cursor, or a cursor repeats. Omitting `limit` still requests later pages, with no client maximum. A trailing line `draft_list_truncated` means Slack reported more drafts without a cursor.
 
@@ -285,7 +285,7 @@ Create a draft addressed to a channel, DM, or thread. The draft appears in the c
 
 - **Parameters:**
   - `channel_id` (string, required): Channel ID (`Cxxxxxxxxxx`, `Dxxxxxxxxxx`) or a name starting with `#` or `@` (e.g., `#general`, `@username`).
-  - `text` (string, required): Draft message text.
+  - `text` (string, required): Draft message text. Slack-style tokens become rich-text mentions: `<@U123ABC>` (user), `<#C123ABC>` (channel), `<!subteam^S123ABC>` (user group), `<!here>`, `<!channel>`, `<!everyone>`, and `<https://example.com|label>` (link). Text without tokens is stored as plain text, newlines included. A plain `@name` is not looked up.
   - `thread_ts` (string, optional): Parent message timestamp, to draft a thread reply.
   - `broadcast` (boolean, default `false`): Also send the thread reply to the channel when posted. Only used with `thread_ts`.
   - `file_ids` (string, optional): Comma-separated IDs of already uploaded files to attach.
@@ -300,7 +300,7 @@ Replace the text and destination of an existing draft. Returns the updated draft
   - `draft_id` (string, required): `DraftID` from `drafts_list` output.
   - `client_last_updated_ts` (string, required): `LastUpdatedTs` from `drafts_list` output. Padding to Slack's 7-decimal precision is automatic.
   - `channel_id` (string, required): Destination channel ID or `#name`/`@username`.
-  - `text` (string, required): New draft text.
+  - `text` (string, required): New draft text. The same Slack-style tokens as in `drafts_create` become mentions. `drafts_list` returns mentions as these tokens, so passing a listed text back keeps them.
   - `thread_ts` (string, optional): Parent message timestamp, to make it a thread reply.
   - `broadcast` (boolean, default `false`): Also send the thread reply to the channel when posted. Only used with `thread_ts`.
   - `file_ids` (string, optional): Comma-separated IDs of already uploaded files to attach.
