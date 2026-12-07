@@ -12,6 +12,7 @@ import (
 	"github.com/c3-oss/slack-mcp-server/pkg/provider/edge"
 	"github.com/gocarina/gocsv"
 	"github.com/mark3labs/mcp-go/mcp"
+	"github.com/slack-go/slack"
 	"go.uber.org/zap"
 )
 
@@ -62,6 +63,9 @@ type DraftsHandler struct {
 	logger         *zap.Logger
 	channelName    func(channelID string) string
 	resolveChannel func(ctx context.Context, channel string) (string, error)
+	// uploadFiles uploads validated local files without sharing them anywhere
+	// and returns their Slack file IDs.
+	uploadFiles func(ctx context.Context, files []uploadFile) ([]string, error)
 }
 
 // NewDraftsHandler wires the draft tools to the API provider and reuses the
@@ -79,7 +83,34 @@ func NewDraftsHandler(apiProvider *provider.ApiProvider, logger *zap.Logger, con
 			return channelID
 		},
 		resolveChannel: convHandler.resolveChannelID,
+		uploadFiles: func(ctx context.Context, files []uploadFile) ([]string, error) {
+			// No channel: the files stay private and only the draft refers to them.
+			uploaded, err := uploadLocalFiles(ctx, apiProvider.Slack(), files, slack.CompleteUploadExternalParameters{})
+			if err != nil {
+				return nil, err
+			}
+			ids := make([]string, 0, len(uploaded))
+			for _, file := range uploaded {
+				ids = append(ids, file.ID)
+			}
+			return ids, nil
+		},
 	}
+}
+
+// attachUploads uploads the validated files and appends their IDs to the
+// draft's file_ids.
+func (h *DraftsHandler) attachUploads(ctx context.Context, input *edge.DraftInput, files []uploadFile) error {
+	if len(files) == 0 {
+		return nil
+	}
+	ids, err := h.uploadFiles(ctx, files)
+	if err != nil {
+		h.logger.Error("Draft file upload failed", zap.Error(err))
+		return err
+	}
+	input.FileIDs = append(input.FileIDs, ids...)
+	return nil
 }
 
 // DraftsListHandler lists the user's drafts as CSV.
@@ -128,6 +159,10 @@ func (h *DraftsHandler) DraftsCreateHandler(ctx context.Context, request mcp.Cal
 	if channel == "" || text == "" {
 		return nil, errors.New("channel_id and text are required parameters")
 	}
+	files, err := validateDraftUploadPaths(request.GetStringSlice("file_paths", nil))
+	if err != nil {
+		return nil, err
+	}
 	channelID, err := h.resolveAllowedChannel(ctx, draftsCreateTool, policy, channel)
 	if err != nil {
 		return nil, err
@@ -139,6 +174,10 @@ func (h *DraftsHandler) DraftsCreateHandler(ctx context.Context, request mcp.Cal
 		if err := checkSchedulingAllowed(channelID); err != nil {
 			return nil, err
 		}
+	}
+
+	if err := h.attachUploads(ctx, &input, files); err != nil {
+		return nil, err
 	}
 
 	draft, err := h.slack().DraftsCreate(ctx, input)
@@ -167,6 +206,10 @@ func (h *DraftsHandler) DraftsUpdateHandler(ctx context.Context, request mcp.Cal
 	if draftID == "" || lastUpdatedTs == "" || channel == "" || text == "" {
 		return nil, errors.New("draft_id, client_last_updated_ts, channel_id and text are required parameters")
 	}
+	files, err := validateDraftUploadPaths(request.GetStringSlice("file_paths", nil))
+	if err != nil {
+		return nil, err
+	}
 	channelID, err := h.resolveAllowedChannel(ctx, draftsUpdateTool, policy, channel)
 	if err != nil {
 		return nil, err
@@ -184,7 +227,12 @@ func (h *DraftsHandler) DraftsUpdateHandler(ctx context.Context, request mcp.Cal
 		}
 	}
 
-	draft, err := h.slack().DraftsUpdate(ctx, draftID, lastUpdatedTs, draftInputFromRequest(request, channelID, text))
+	input := draftInputFromRequest(request, channelID, text)
+	if err := h.attachUploads(ctx, &input, files); err != nil {
+		return nil, err
+	}
+
+	draft, err := h.slack().DraftsUpdate(ctx, draftID, lastUpdatedTs, input)
 	if err != nil {
 		h.logger.Error("DraftsUpdate failed", zap.Error(err))
 		return nil, fmt.Errorf("failed to update draft: %w", err)

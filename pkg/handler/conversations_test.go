@@ -325,6 +325,91 @@ func TestUnitUploadFilesCompletesOnce(t *testing.T) {
 	assert.Equal(t, []slack.FileSummary{{ID: "F0", Title: "first.txt"}, {ID: "F1", Title: "second.txt"}}, client.completeParams.Files)
 }
 
+func TestUnitFilesUploadModes(t *testing.T) {
+	for _, tc := range []struct {
+		value            string
+		messages, drafts bool
+	}{
+		{"", false, false},
+		{"false", false, false},
+		{"drafts", false, true},
+		{" Drafts ", false, true},
+		{"true", true, true},
+		{"1", true, true},
+		{"yes", true, true},
+		{"messages", false, false},
+	} {
+		t.Run("value "+tc.value, func(t *testing.T) {
+			t.Setenv("SLACK_MCP_FILES_UPLOAD_TOOL", tc.value)
+			assert.Equal(t, tc.messages, FilesUploadForMessages())
+			assert.Equal(t, tc.drafts, FilesUploadForDrafts())
+		})
+	}
+}
+
+func TestUnitValidateUploadPathsByTool(t *testing.T) {
+	root := t.TempDir()
+	file := filepath.Join(root, "report.txt")
+	require.NoError(t, os.WriteFile(file, []byte("report"), 0o600))
+	t.Setenv("SLACK_MCP_FILES_UPLOAD_PATHS", root)
+
+	t.Run("drafts mode allows drafts only", func(t *testing.T) {
+		t.Setenv("SLACK_MCP_FILES_UPLOAD_TOOL", "drafts")
+		files, err := validateDraftUploadPaths([]string{file})
+		require.NoError(t, err)
+		require.Len(t, files, 1)
+		_, err = validateUploadPaths([]string{file})
+		assert.ErrorContains(t, err, "disabled")
+	})
+
+	t.Run("true mode allows both", func(t *testing.T) {
+		t.Setenv("SLACK_MCP_FILES_UPLOAD_TOOL", "true")
+		_, err := validateDraftUploadPaths([]string{file})
+		require.NoError(t, err)
+		_, err = validateUploadPaths([]string{file})
+		require.NoError(t, err)
+	})
+
+	t.Run("unset disables both", func(t *testing.T) {
+		t.Setenv("SLACK_MCP_FILES_UPLOAD_TOOL", "")
+		_, err := validateDraftUploadPaths([]string{file})
+		assert.ErrorContains(t, err, "disabled for drafts")
+		files, err := validateDraftUploadPaths(nil)
+		require.NoError(t, err)
+		assert.Empty(t, files)
+	})
+
+	t.Run("drafts keep the path checks", func(t *testing.T) {
+		t.Setenv("SLACK_MCP_FILES_UPLOAD_TOOL", "drafts")
+		outside := filepath.Join(t.TempDir(), "outside.txt")
+		require.NoError(t, os.WriteFile(outside, []byte("outside"), 0o600))
+		_, err := validateDraftUploadPaths([]string{outside})
+		assert.ErrorContains(t, err, "outside")
+		_, err = validateDraftUploadPaths([]string{"relative.txt"})
+		assert.ErrorContains(t, err, "absolute")
+	})
+}
+
+func TestUnitUploadLocalFilesWithoutChannelStaysPrivate(t *testing.T) {
+	root := t.TempDir()
+	file := filepath.Join(root, "note.txt")
+	require.NoError(t, os.WriteFile(file, []byte("note"), 0o600))
+	t.Setenv("SLACK_MCP_FILES_UPLOAD_TOOL", "drafts")
+	t.Setenv("SLACK_MCP_FILES_UPLOAD_PATHS", root)
+	files, err := validateDraftUploadPaths([]string{file})
+	require.NoError(t, err)
+
+	client := &uploadTestSlackClient{failUploadAt: -1}
+	completed, err := uploadLocalFiles(context.Background(), client, files, slack.CompleteUploadExternalParameters{})
+	require.NoError(t, err)
+	require.Len(t, completed, 1)
+	require.NotNil(t, client.completeParams)
+	assert.Empty(t, client.completeParams.Channel)
+	assert.Empty(t, client.completeParams.Channels)
+	assert.Nil(t, client.completeParams.Blocks.BlockSet)
+	assert.Equal(t, []slack.FileSummary{{ID: "F0", Title: "note.txt"}}, client.completeParams.Files)
+}
+
 func TestUnitUploadFilesStopsBeforeCompletion(t *testing.T) {
 	root := t.TempDir()
 	first := filepath.Join(root, "first.txt")

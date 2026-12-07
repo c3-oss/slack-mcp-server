@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -391,6 +393,88 @@ func TestUnitDraftsCreateHandler(t *testing.T) {
 		api := &fakeDraftsAPI{err: errors.New("channel_not_found")}
 		_, err := newTestDraftsHandler(api).DraftsCreateHandler(context.Background(), draftsRequest(baseArgs()))
 		assert.ErrorContains(t, err, "channel_not_found")
+	})
+}
+
+func TestUnitDraftsFileUploads(t *testing.T) {
+	root := t.TempDir()
+	file := filepath.Join(root, "report.txt")
+	require.NoError(t, os.WriteFile(file, []byte("report"), 0o600))
+
+	setup := func(t *testing.T, mode string) (*DraftsHandler, *fakeDraftsAPI, *[][]uploadFile) {
+		clearDraftsEnv(t)
+		t.Setenv("SLACK_MCP_DRAFTS_TOOL", "true")
+		t.Setenv("SLACK_MCP_FILES_UPLOAD_TOOL", mode)
+		t.Setenv("SLACK_MCP_FILES_UPLOAD_PATHS", root)
+		api := &fakeDraftsAPI{listResponse: draftListPage([]edge.Draft{{ID: "Dr1", LastUpdatedTs: "1.2", Destinations: []edge.DraftDestination{{ChannelID: "C1"}}}}, false, "")}
+		h := newTestDraftsHandler(api)
+		var uploads [][]uploadFile
+		h.uploadFiles = func(_ context.Context, files []uploadFile) ([]string, error) {
+			uploads = append(uploads, files)
+			return []string{"FNEW"}, nil
+		}
+		return h, api, &uploads
+	}
+
+	t.Run("create uploads files and merges their IDs with file_ids", func(t *testing.T) {
+		h, api, uploads := setup(t, "drafts")
+		_, err := h.DraftsCreateHandler(context.Background(), draftsRequest(map[string]any{"channel_id": "C1", "text": "see file", "file_ids": "F1", "file_paths": []any{file}}))
+		require.NoError(t, err)
+		require.Len(t, *uploads, 1)
+		assert.Equal(t, "report.txt", (*uploads)[0][0].name)
+		require.Len(t, api.createCalls, 1)
+		assert.Equal(t, []string{"F1", "FNEW"}, api.createCalls[0].FileIDs)
+	})
+
+	t.Run("update uploads files and merges their IDs", func(t *testing.T) {
+		h, api, _ := setup(t, "true")
+		_, err := h.DraftsUpdateHandler(context.Background(), draftsRequest(map[string]any{"draft_id": "Dr1", "client_last_updated_ts": "1.2", "channel_id": "C1", "text": "see file", "file_paths": []any{file}}))
+		require.NoError(t, err)
+		require.Len(t, api.updateCalls, 1)
+		assert.Equal(t, []string{"FNEW"}, api.updateCalls[0].input.FileIDs)
+	})
+
+	t.Run("no file_paths uploads nothing", func(t *testing.T) {
+		h, api, uploads := setup(t, "drafts")
+		_, err := h.DraftsCreateHandler(context.Background(), draftsRequest(map[string]any{"channel_id": "C1", "text": "plain"}))
+		require.NoError(t, err)
+		assert.Empty(t, *uploads)
+		assert.Empty(t, api.createCalls[0].FileIDs)
+	})
+
+	t.Run("refused when uploads are off, before any upload or draft call", func(t *testing.T) {
+		h, api, uploads := setup(t, "")
+		_, err := h.DraftsCreateHandler(context.Background(), draftsRequest(map[string]any{"channel_id": "C1", "text": "x", "file_paths": []any{file}}))
+		assert.ErrorContains(t, err, "disabled for drafts")
+		assert.Empty(t, *uploads)
+		assert.Empty(t, api.createCalls)
+	})
+
+	t.Run("refused outside the allowed directories", func(t *testing.T) {
+		h, api, uploads := setup(t, "drafts")
+		outside := filepath.Join(t.TempDir(), "outside.txt")
+		require.NoError(t, os.WriteFile(outside, []byte("x"), 0o600))
+		_, err := h.DraftsCreateHandler(context.Background(), draftsRequest(map[string]any{"channel_id": "C1", "text": "x", "file_paths": []any{outside}}))
+		assert.ErrorContains(t, err, "outside")
+		assert.Empty(t, *uploads)
+		assert.Empty(t, api.createCalls)
+	})
+
+	t.Run("channel policy is checked before the upload", func(t *testing.T) {
+		h, api, uploads := setup(t, "drafts")
+		t.Setenv("SLACK_MCP_DRAFTS_TOOL", "C2")
+		_, err := h.DraftsCreateHandler(context.Background(), draftsRequest(map[string]any{"channel_id": "C1", "text": "x", "file_paths": []any{file}}))
+		assert.ErrorContains(t, err, "not allowed")
+		assert.Empty(t, *uploads)
+		assert.Empty(t, api.createCalls)
+	})
+
+	t.Run("upload failure creates no draft", func(t *testing.T) {
+		h, api, _ := setup(t, "drafts")
+		h.uploadFiles = func(context.Context, []uploadFile) ([]string, error) { return nil, errors.New("upload failed") }
+		_, err := h.DraftsCreateHandler(context.Background(), draftsRequest(map[string]any{"channel_id": "C1", "text": "x", "file_paths": []any{file}}))
+		assert.ErrorContains(t, err, "upload failed")
+		assert.Empty(t, api.createCalls)
 	})
 }
 
