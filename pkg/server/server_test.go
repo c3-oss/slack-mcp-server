@@ -587,3 +587,36 @@ func TestUnitMessageToolRegistration(t *testing.T) {
 	assert.Contains(t, tools, ToolConversationsDeleteMessage)
 	assert.NotContains(t, tools, ToolConversationsEditMessage)
 }
+
+func TestUnitDraftFilesUploadToolSchema(t *testing.T) {
+	hasFilePaths := func(name string, options []mcp.ToolOption) bool {
+		_, ok := mcp.NewTool(name, options...).InputSchema.Properties["file_paths"]
+		return ok
+	}
+	for _, tc := range []struct {
+		value            string
+		messages, drafts bool
+	}{
+		{"", false, false},
+		{"false", false, false},
+		{"drafts", false, true},
+		{"true", true, true},
+		{"1", true, true},
+		{"yes", true, true},
+	} {
+		t.Run("SLACK_MCP_FILES_UPLOAD_TOOL="+tc.value, func(t *testing.T) {
+			t.Setenv("SLACK_MCP_FILES_UPLOAD_TOOL", tc.value)
+			assert.Equal(t, tc.messages, hasFilePaths(ToolConversationsAddMessage, filesUploadToolOptions()))
+			assert.Equal(t, tc.drafts, hasFilePaths(ToolDraftsCreate, draftFilesUploadToolOptions()))
+			assert.Equal(t, tc.drafts, newDraftWriteToolHasFilePaths(ToolDraftsCreate))
+			assert.Equal(t, tc.drafts, newDraftWriteToolHasFilePaths(ToolDraftsUpdate))
+		})
+	}
+}
+
+func newDraftWriteToolHasFilePaths(name string) bool {
+	tool := newDraftWriteTool(name, mcp.WithString("text", mcp.Required()))
+	_, hasFilePaths := tool.InputSchema.Properties["file_paths"]
+	_, hasText := tool.InputSchema.Properties["text"]
+	return hasFilePaths && hasText
+}

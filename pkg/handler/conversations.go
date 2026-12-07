@@ -549,9 +549,22 @@ func (ch *ConversationsHandler) renderMessage(params *addMessageParams) (*render
 }
 
 func uploadFiles(ctx context.Context, client provider.SlackAPI, params *addMessageParams, rendered *renderedMessage) ([]slack.FileSummary, error) {
-	summaries := make([]slack.FileSummary, 0, len(params.files))
+	return uploadLocalFiles(ctx, client, params.files, slack.CompleteUploadExternalParameters{
+		Blocks:          slack.Blocks{BlockSet: rendered.blocks},
+		Channel:         params.channel,
+		InitialComment:  rendered.initialComment,
+		ThreadTimestamp: params.threadTs,
+	})
+}
 
-	for _, upload := range params.files {
+// uploadLocalFiles re-checks every validated file, uploads it and completes the
+// upload with the given parameters; Files is filled in here. A non-empty
+// Channel shares the files there and posts a message. With no Channel the files
+// stay private to the uploader, which is how drafts attach them.
+func uploadLocalFiles(ctx context.Context, client provider.SlackAPI, files []uploadFile, complete slack.CompleteUploadExternalParameters) ([]slack.FileSummary, error) {
+	summaries := make([]slack.FileSummary, 0, len(files))
+
+	for _, upload := range files {
 		file, err := os.Open(upload.path)
 		if err != nil {
 			return nil, fmt.Errorf("opening upload file %q: %w", upload.name, err)
@@ -602,13 +615,8 @@ func uploadFiles(ctx context.Context, client provider.SlackAPI, params *addMessa
 		summaries = append(summaries, slack.FileSummary{ID: uploadURL.FileID, Title: upload.name})
 	}
 
-	completed, err := client.CompleteUploadExternalContext(ctx, slack.CompleteUploadExternalParameters{
-		Files:           summaries,
-		Blocks:          slack.Blocks{BlockSet: rendered.blocks},
-		Channel:         params.channel,
-		InitialComment:  rendered.initialComment,
-		ThreadTimestamp: params.threadTs,
-	})
+	complete.Files = summaries
+	completed, err := client.CompleteUploadExternalContext(ctx, complete)
 	if err != nil {
 		return nil, fmt.Errorf("completing file upload: %w", err)
 	}
@@ -1843,12 +1851,43 @@ func isTruthyEnv(name string) bool {
 	}
 }
 
+// filesUploadDraftsMode is the SLACK_MCP_FILES_UPLOAD_TOOL value that enables
+// file_paths on the draft tools only.
+const filesUploadDraftsMode = "drafts"
+
+// FilesUploadForMessages reports whether conversations_add_message accepts
+// file_paths: SLACK_MCP_FILES_UPLOAD_TOOL is true, 1 or yes.
+func FilesUploadForMessages() bool {
+	return isTruthyEnv("SLACK_MCP_FILES_UPLOAD_TOOL")
+}
+
+// FilesUploadForDrafts reports whether drafts_create and drafts_update accept
+// file_paths: SLACK_MCP_FILES_UPLOAD_TOOL is drafts, true, 1 or yes.
+func FilesUploadForDrafts() bool {
+	return FilesUploadForMessages() || strings.EqualFold(strings.TrimSpace(os.Getenv("SLACK_MCP_FILES_UPLOAD_TOOL")), filesUploadDraftsMode)
+}
+
 func validateUploadPaths(paths []string) ([]uploadFile, error) {
+	if len(paths) > 0 && !FilesUploadForMessages() {
+		return nil, errors.New("file uploads are disabled; set SLACK_MCP_FILES_UPLOAD_TOOL=true to enable them")
+	}
+	return resolveUploadPaths(paths)
+}
+
+// validateDraftUploadPaths is validateUploadPaths for the draft tools, which
+// SLACK_MCP_FILES_UPLOAD_TOOL=drafts enables on its own.
+func validateDraftUploadPaths(paths []string) ([]uploadFile, error) {
+	if len(paths) > 0 && !FilesUploadForDrafts() {
+		return nil, errors.New("file uploads are disabled for drafts; set SLACK_MCP_FILES_UPLOAD_TOOL=drafts or true to enable them")
+	}
+	return resolveUploadPaths(paths)
+}
+
+// resolveUploadPaths checks every path against SLACK_MCP_FILES_UPLOAD_PATHS.
+// The caller has already checked that uploads are enabled for its tool.
+func resolveUploadPaths(paths []string) ([]uploadFile, error) {
 	if len(paths) == 0 {
 		return nil, nil
-	}
-	if !isTruthyEnv("SLACK_MCP_FILES_UPLOAD_TOOL") {
-		return nil, errors.New("file uploads are disabled; set SLACK_MCP_FILES_UPLOAD_TOOL=true to enable them")
 	}
 
 	rootConfig := os.Getenv("SLACK_MCP_FILES_UPLOAD_PATHS")

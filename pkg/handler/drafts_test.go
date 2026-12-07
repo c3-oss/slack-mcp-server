@@ -4,11 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/c3-oss/slack-mcp-server/pkg/provider/edge"
 	"github.com/mark3labs/mcp-go/mcp"
+	"github.com/slack-go/slack"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
@@ -392,6 +395,232 @@ func TestUnitDraftsCreateHandler(t *testing.T) {
 		_, err := newTestDraftsHandler(api).DraftsCreateHandler(context.Background(), draftsRequest(baseArgs()))
 		assert.ErrorContains(t, err, "channel_not_found")
 	})
+}
+
+func TestUnitDraftsFileUploads(t *testing.T) {
+	root := t.TempDir()
+	file := filepath.Join(root, "report.txt")
+	require.NoError(t, os.WriteFile(file, []byte("report"), 0o600))
+
+	setup := func(t *testing.T, mode string) (*DraftsHandler, *fakeDraftsAPI, *[][]uploadFile) {
+		clearDraftsEnv(t)
+		t.Setenv("SLACK_MCP_DRAFTS_TOOL", "true")
+		t.Setenv("SLACK_MCP_FILES_UPLOAD_TOOL", mode)
+		t.Setenv("SLACK_MCP_FILES_UPLOAD_PATHS", root)
+		api := &fakeDraftsAPI{listResponse: draftListPage([]edge.Draft{{ID: "Dr1", LastUpdatedTs: "1.2", Destinations: []edge.DraftDestination{{ChannelID: "C1"}}}}, false, "")}
+		h := newTestDraftsHandler(api)
+		var uploads [][]uploadFile
+		h.uploadFiles = func(_ context.Context, files []uploadFile) ([]string, error) {
+			uploads = append(uploads, files)
+			return []string{"FNEW"}, nil
+		}
+		return h, api, &uploads
+	}
+
+	t.Run("create uploads files and merges their IDs with file_ids", func(t *testing.T) {
+		h, api, uploads := setup(t, "drafts")
+		_, err := h.DraftsCreateHandler(context.Background(), draftsRequest(map[string]any{"channel_id": "C1", "text": "see file", "file_ids": "F1", "file_paths": []any{file}}))
+		require.NoError(t, err)
+		require.Len(t, *uploads, 1)
+		assert.Equal(t, "report.txt", (*uploads)[0][0].name)
+		require.Len(t, api.createCalls, 1)
+		assert.Equal(t, []string{"F1", "FNEW"}, api.createCalls[0].FileIDs)
+	})
+
+	t.Run("update uploads files and merges their IDs", func(t *testing.T) {
+		h, api, _ := setup(t, "true")
+		_, err := h.DraftsUpdateHandler(context.Background(), draftsRequest(map[string]any{"draft_id": "Dr1", "client_last_updated_ts": "1.2", "channel_id": "C1", "text": "see file", "file_ids": "FOLD1,FOLD2", "file_paths": []any{file}}))
+		require.NoError(t, err)
+		require.Len(t, api.updateCalls, 1)
+		assert.Equal(t, []string{"FOLD1", "FOLD2", "FNEW"}, api.updateCalls[0].input.FileIDs)
+	})
+
+	t.Run("no file_paths uploads nothing", func(t *testing.T) {
+		h, api, uploads := setup(t, "drafts")
+		_, err := h.DraftsCreateHandler(context.Background(), draftsRequest(map[string]any{"channel_id": "C1", "text": "plain"}))
+		require.NoError(t, err)
+		assert.Empty(t, *uploads)
+		assert.Empty(t, api.createCalls[0].FileIDs)
+	})
+
+	t.Run("refused when uploads are off, before any upload or draft call", func(t *testing.T) {
+		h, api, uploads := setup(t, "")
+		_, err := h.DraftsCreateHandler(context.Background(), draftsRequest(map[string]any{"channel_id": "C1", "text": "x", "file_paths": []any{file}}))
+		assert.ErrorContains(t, err, "disabled for drafts")
+		assert.Empty(t, *uploads)
+		assert.Empty(t, api.createCalls)
+	})
+
+	t.Run("refused outside the allowed directories", func(t *testing.T) {
+		h, api, uploads := setup(t, "drafts")
+		outside := filepath.Join(t.TempDir(), "outside.txt")
+		require.NoError(t, os.WriteFile(outside, []byte("x"), 0o600))
+		_, err := h.DraftsCreateHandler(context.Background(), draftsRequest(map[string]any{"channel_id": "C1", "text": "x", "file_paths": []any{outside}}))
+		assert.ErrorContains(t, err, "outside")
+		assert.Empty(t, *uploads)
+		assert.Empty(t, api.createCalls)
+	})
+
+	t.Run("channel policy is checked before the upload", func(t *testing.T) {
+		h, api, uploads := setup(t, "drafts")
+		t.Setenv("SLACK_MCP_DRAFTS_TOOL", "C2")
+		_, err := h.DraftsCreateHandler(context.Background(), draftsRequest(map[string]any{"channel_id": "C1", "text": "x", "file_paths": []any{file}}))
+		assert.ErrorContains(t, err, "not allowed")
+		assert.Empty(t, *uploads)
+		assert.Empty(t, api.createCalls)
+	})
+
+	t.Run("file_paths that is not an array is an error, not silently dropped", func(t *testing.T) {
+		h, api, uploads := setup(t, "drafts")
+		for _, bad := range []any{file, []any{file, 1}, 5} {
+			_, err := h.DraftsCreateHandler(context.Background(), draftsRequest(map[string]any{"channel_id": "C1", "text": "x", "file_paths": bad}))
+			assert.ErrorContains(t, err, "file_paths must be an array of strings")
+		}
+		_, err := h.DraftsUpdateHandler(context.Background(), draftsRequest(map[string]any{"draft_id": "Dr1", "client_last_updated_ts": "1.2", "channel_id": "C1", "text": "x", "file_paths": file}))
+		assert.ErrorContains(t, err, "file_paths must be an array of strings")
+		assert.Empty(t, *uploads)
+		assert.Empty(t, api.createCalls)
+		assert.Empty(t, api.updateCalls)
+	})
+
+	t.Run("upload failure creates no draft", func(t *testing.T) {
+		h, api, _ := setup(t, "drafts")
+		h.uploadFiles = func(context.Context, []uploadFile) ([]string, error) { return nil, errors.New("upload failed") }
+		_, err := h.DraftsCreateHandler(context.Background(), draftsRequest(map[string]any{"channel_id": "C1", "text": "x", "file_paths": []any{file}}))
+		assert.ErrorContains(t, err, "upload failed")
+		assert.Empty(t, api.createCalls)
+	})
+}
+
+func TestUnitDraftsScheduledDraftsCarryNoFilesInDraftsMode(t *testing.T) {
+	root := t.TempDir()
+	file := filepath.Join(root, "report.txt")
+	require.NoError(t, os.WriteFile(file, []byte("report"), 0o600))
+
+	setup := func(t *testing.T, mode string, existing edge.Draft) (*DraftsHandler, *fakeDraftsAPI, *int) {
+		clearDraftsEnv(t)
+		t.Setenv("SLACK_MCP_DRAFTS_TOOL", "true")
+		t.Setenv("SLACK_MCP_ADD_MESSAGE_TOOL", "true")
+		t.Setenv("SLACK_MCP_FILES_UPLOAD_TOOL", mode)
+		t.Setenv("SLACK_MCP_FILES_UPLOAD_PATHS", root)
+		existing.ID, existing.LastUpdatedTs = "Dr1", "1.2"
+		existing.Destinations = []edge.DraftDestination{{ChannelID: "C1"}}
+		api := &fakeDraftsAPI{listResponse: draftListPage([]edge.Draft{existing}, false, "")}
+		h := newTestDraftsHandler(api)
+		uploaded := 0
+		h.uploadFiles = func(_ context.Context, files []uploadFile) ([]string, error) {
+			uploaded += len(files)
+			return []string{"FNEW"}, nil
+		}
+		return h, api, &uploaded
+	}
+	scheduled := edge.Draft{DateScheduled: edge.DraftTimestamp("1800000000")}
+	create := func(h *DraftsHandler, extra map[string]any) error {
+		args := map[string]any{"channel_id": "C1", "text": "x", "date_scheduled": "1800000000"}
+		for k, v := range extra {
+			args[k] = v
+		}
+		_, err := h.DraftsCreateHandler(context.Background(), draftsRequest(args))
+		return err
+	}
+	update := func(h *DraftsHandler, extra map[string]any) error {
+		args := map[string]any{"draft_id": "Dr1", "client_last_updated_ts": "1.2", "channel_id": "C1", "text": "x"}
+		for k, v := range extra {
+			args[k] = v
+		}
+		_, err := h.DraftsUpdateHandler(context.Background(), draftsRequest(args))
+		return err
+	}
+
+	t.Run("create with a schedule and file_paths is refused before any upload", func(t *testing.T) {
+		h, api, uploaded := setup(t, "drafts", edge.Draft{})
+		assert.ErrorContains(t, create(h, map[string]any{"file_paths": []any{file}}), "cannot carry files")
+		assert.Zero(t, *uploaded)
+		assert.Empty(t, api.createCalls)
+	})
+
+	t.Run("create with a schedule and file_ids is refused", func(t *testing.T) {
+		h, api, uploaded := setup(t, "drafts", edge.Draft{})
+		assert.ErrorContains(t, create(h, map[string]any{"file_ids": "F1"}), "cannot carry files")
+		assert.Zero(t, *uploaded)
+		assert.Empty(t, api.createCalls)
+	})
+
+	t.Run("update of an already scheduled draft with file_paths is refused before any upload", func(t *testing.T) {
+		h, api, uploaded := setup(t, "drafts", scheduled)
+		assert.ErrorContains(t, update(h, map[string]any{"file_paths": []any{file}}), "cannot carry files")
+		assert.Zero(t, *uploaded)
+		assert.Empty(t, api.updateCalls)
+	})
+
+	t.Run("update of an already scheduled draft with file_ids is refused", func(t *testing.T) {
+		h, api, uploaded := setup(t, "drafts", scheduled)
+		assert.ErrorContains(t, update(h, map[string]any{"file_ids": "F1"}), "cannot carry files")
+		assert.Zero(t, *uploaded)
+		assert.Empty(t, api.updateCalls)
+	})
+
+	t.Run("update of a draft that has files and a schedule keeps the refusal", func(t *testing.T) {
+		h, api, _ := setup(t, "drafts", edge.Draft{DateScheduled: edge.DraftTimestamp("1800000000"), FileIDs: []string{"F1"}})
+		assert.ErrorContains(t, update(h, map[string]any{"file_ids": "F1"}), "cannot carry files")
+		assert.Empty(t, api.updateCalls)
+	})
+
+	t.Run("a scheduled draft without files is still allowed", func(t *testing.T) {
+		h, api, _ := setup(t, "drafts", scheduled)
+		require.NoError(t, create(h, nil))
+		require.NoError(t, update(h, nil))
+		assert.Len(t, api.createCalls, 1)
+		assert.Len(t, api.updateCalls, 1)
+	})
+
+	t.Run("an unscheduled draft keeps files in drafts mode", func(t *testing.T) {
+		h, api, uploaded := setup(t, "drafts", edge.Draft{})
+		_, err := h.DraftsCreateHandler(context.Background(), draftsRequest(map[string]any{"channel_id": "C1", "text": "x", "file_paths": []any{file}, "file_ids": "F1"}))
+		require.NoError(t, err)
+		assert.Equal(t, 1, *uploaded)
+		assert.Equal(t, []string{"F1", "FNEW"}, api.createCalls[0].FileIDs)
+	})
+
+	t.Run("true mode keeps today's behaviour", func(t *testing.T) {
+		h, api, uploaded := setup(t, "true", scheduled)
+		require.NoError(t, create(h, map[string]any{"file_paths": []any{file}}))
+		require.NoError(t, update(h, map[string]any{"file_ids": "F1"}))
+		assert.Equal(t, 1, *uploaded)
+		assert.Len(t, api.createCalls, 1)
+		assert.Len(t, api.updateCalls, 1)
+	})
+
+	t.Run("uploads off keeps today's behaviour for file_ids", func(t *testing.T) {
+		h, api, uploaded := setup(t, "", scheduled)
+		require.NoError(t, create(h, map[string]any{"file_ids": "F1"}))
+		require.NoError(t, update(h, map[string]any{"file_ids": "F1"}))
+		assert.Zero(t, *uploaded)
+		assert.Len(t, api.createCalls, 1)
+		assert.Len(t, api.updateCalls, 1)
+	})
+}
+
+func TestUnitUploadPrivateFilesCompletesWithoutChannel(t *testing.T) {
+	root := t.TempDir()
+	file := filepath.Join(root, "note.txt")
+	require.NoError(t, os.WriteFile(file, []byte("note"), 0o600))
+	t.Setenv("SLACK_MCP_FILES_UPLOAD_TOOL", "drafts")
+	t.Setenv("SLACK_MCP_FILES_UPLOAD_PATHS", root)
+	files, err := validateDraftUploadPaths([]string{file})
+	require.NoError(t, err)
+
+	client := &uploadTestSlackClient{failUploadAt: -1}
+	ids, err := uploadPrivateFiles(context.Background(), client, files)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"F0"}, ids)
+	require.NotNil(t, client.completeParams)
+	assert.Empty(t, client.completeParams.Channel)
+	assert.Empty(t, client.completeParams.Channels)
+	assert.Empty(t, client.completeParams.ThreadTimestamp)
+	assert.Empty(t, client.completeParams.InitialComment)
+	assert.Nil(t, client.completeParams.Blocks.BlockSet)
+	assert.Equal(t, []slack.FileSummary{{ID: "F0", Title: "note.txt"}}, client.completeParams.Files)
 }
 
 func TestUnitDraftsUpdateHandler(t *testing.T) {
