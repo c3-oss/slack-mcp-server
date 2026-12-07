@@ -285,7 +285,7 @@ Create a draft addressed to a channel, DM, or thread. The draft appears in the c
 
 - **Parameters:**
   - `channel_id` (string, required): Channel ID (`Cxxxxxxxxxx`, `Dxxxxxxxxxx`) or a name starting with `#` or `@` (e.g., `#general`, `@username`).
-  - `text` (string, required): Draft message text. Slack-style tokens become rich-text mentions: `<@U123ABC>` (user), `<#C123ABC>` (channel), `<!subteam^S123ABC>` (user group), `<!here>`, `<!channel>`, `<!everyone>`, and `<https://example.com|label>` (link). Text without tokens is stored as plain text, newlines included. A plain `@name` is not looked up.
+  - `text` (string, required): Draft message text. Slack-style tokens become rich-text mentions: `<@U123ABC>` (user), `<#C123ABC>` (channel), `<!subteam^S123ABC>` (user group), `<!here>`, `<!channel>`, `<!everyone>` (an optional `|label` after the ID or name is ignored), and `<https://example.com|label>` (link). Text without tokens is stored as plain text, newlines included. A plain `@name` is not looked up.
   - `thread_ts` (string, optional): Parent message timestamp, to draft a thread reply.
   - `broadcast` (boolean, default `false`): Also send the thread reply to the channel when posted. Only used with `thread_ts`.
   - `file_ids` (string, optional): Comma-separated IDs of already uploaded files to attach.
