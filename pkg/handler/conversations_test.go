@@ -920,3 +920,10 @@ func TestUnitIsSlackUserIDPrefix(t *testing.T) {
 		})
 	}
 }
+
+func TestUnitComparisonBeforeMention(t *testing.T) {
+	blocks := buildForwardCommentBlocks("1 < 2, cc <@U123ABC|Alice>")
+	encoded, err := json.Marshal(blocks)
+	require.NoError(t, err)
+	assert.JSONEq(t, `[{"type":"rich_text","elements":[{"type":"rich_text_section","elements":[{"type":"text","text":"1 < 2, cc "},{"type":"user","user_id":"U123ABC"}]}]}]`, string(encoded))
+}

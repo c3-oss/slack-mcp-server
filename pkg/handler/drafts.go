@@ -418,7 +418,7 @@ type richTextNode struct {
 // text, links contribute their text or otherwise their URL, and user, channel,
 // usergroup and broadcast elements are written back as the Slack tokens
 // drafts_create and drafts_update turn into mentions (<@U123>, <#C123>,
-// <!subteam^S123>, <!here>), so a list followed by an update loses nothing.
+// <!subteam^S123>, <!here>), so a list followed by an update preserves mentions.
 // Unknown leaves are skipped. Nesting, including rich_text_list sections, is walked
 // in full.
 func draftText(raw json.RawMessage) string {
