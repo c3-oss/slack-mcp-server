@@ -453,12 +453,51 @@ func TestUnitDraftsFileUploads(t *testing.T) {
 
 	t.Run("update uploads files and merges their IDs", func(t *testing.T) {
 		h, api, _ := setup(t, "true")
-		_, err := h.DraftsUpdateHandler(context.Background(), draftsRequest(map[string]any{"draft_id": "Dr1", "client_last_updated_ts": "1.2", "channel_id": "C1", "text": "see file", "file_ids": "FOLD1,FOLD2", "file_paths": []any{file}}))
+		_, err := h.DraftsUpdateHandler(context.Background(), draftsRequest(map[string]any{"draft_id": "Dr1", "client_last_updated_ts": "1.2000000", "channel_id": "C1", "text": "see file", "file_ids": "FOLD1,FOLD2", "file_paths": []any{file}}))
 		require.NoError(t, err)
 		require.Len(t, api.updateCalls, 1)
 		assert.Equal(t, []string{"FOLD1", "FOLD2", "FNEW"}, api.updateCalls[0].input.FileIDs)
 	})
 
+	t.Run("stale edit does not upload or change the draft", func(t *testing.T) {
+		h, api, uploads := setup(t, "drafts")
+		_, err := h.DraftsUpdateHandler(context.Background(), draftsRequest(map[string]any{"draft_id": "Dr1", "channel_id": "C1", "text": "edited", "file_paths": []any{file}, "client_last_updated_ts": "1.1"}))
+		require.ErrorContains(t, err, "refresh drafts_list")
+		assert.Empty(t, *uploads)
+		assert.Empty(t, api.updateCalls)
+	})
+	t.Run("reject null and mixed paths", func(t *testing.T) {
+		for _, v := range []any{nil, []any{file, 1}} {
+			_, err := draftFilePaths(draftsRequest(map[string]any{"file_paths": v}))
+			require.Error(t, err)
+		}
+	})
+	t.Run("mention and two private files survive the same update", func(t *testing.T) {
+		h, api, _ := setup(t, "drafts")
+		second := filepath.Join(root, "notes.txt")
+		require.NoError(t, os.WriteFile(second, []byte("notes"), 0600))
+		client := &uploadTestSlackClient{failUploadAt: 1}
+		h.uploadFiles = func(ctx context.Context, files []uploadFile) ([]string, error) {
+			return uploadPrivateFiles(ctx, client, files)
+		}
+		const text = "cc <@U123ABC>"
+		req := draftsRequest(map[string]any{"draft_id": "Dr1", "client_last_updated_ts": "1.2", "channel_id": "C1", "text": text, "file_paths": []any{file, second}, "file_ids": "FOLD"})
+		_, err := h.DraftsUpdateHandler(context.Background(), req)
+		require.Error(t, err)
+		require.Empty(t, api.updateCalls)
+		require.Nil(t, client.completeParams)
+		client = &uploadTestSlackClient{failUploadAt: -1}
+		_, err = h.DraftsUpdateHandler(context.Background(), req)
+		require.NoError(t, err)
+		require.Len(t, api.updateCalls, 1)
+		input := api.updateCalls[0].input
+		assert.Equal(t, []string{"FOLD", "F0", "F1"}, input.FileIDs)
+		assert.Empty(t, client.completeParams.Channel)
+		blocks, err := json.Marshal(input.Blocks)
+		require.NoError(t, err)
+		assert.Contains(t, string(blocks), `"user_id":"U123ABC"`)
+		assert.Equal(t, text, draftText(blocks))
+	})
 	t.Run("no file_paths uploads nothing", func(t *testing.T) {
 		h, api, uploads := setup(t, "drafts")
 		_, err := h.DraftsCreateHandler(context.Background(), draftsRequest(map[string]any{"channel_id": "C1", "text": "plain"}))

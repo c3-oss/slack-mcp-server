@@ -108,7 +108,7 @@ func uploadPrivateFiles(ctx context.Context, client provider.SlackAPI, files []u
 // rejects a value that is not an array of strings instead of dropping it.
 func draftFilePaths(request mcp.CallToolRequest) ([]string, error) {
 	raw, ok := request.GetArguments()["file_paths"]
-	if !ok || raw == nil {
+	if !ok {
 		return nil, nil
 	}
 	switch value := raw.(type) {
@@ -282,6 +282,11 @@ func (h *DraftsHandler) DraftsUpdateHandler(ctx context.Context, request mcp.Cal
 	input := draftInputFromRequest(request, channelID, text)
 	if err := checkScheduledDraftFiles(draftsUpdateTool, isScheduled(existing), files, input.FileIDs); err != nil {
 		return nil, err
+	}
+	// Avoid uploading files for a known stale edit. Slack still checks the
+	// timestamp on update in case the draft changes during the upload.
+	if len(files) > 0 && !existing.MatchesTimestamp(lastUpdatedTs) {
+		return nil, errors.New("draft changed since it was listed; refresh drafts_list before uploading files")
 	}
 	if err := h.attachUploads(ctx, &input, files); err != nil {
 		return nil, err
