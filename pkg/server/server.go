@@ -135,6 +135,10 @@ func shouldAddTool(name string, enabledTools []string, envVarName string) bool {
 	return false
 }
 
+// draftMentionTokensHelp is shared by the text parameter of drafts_create and
+// drafts_update. drafts_list returns mentions as the same tokens.
+const draftMentionTokensHelp = "Slack-style tokens become rich-text mentions: <@U123ABC> for a user, <#C123ABC> for a channel, <!subteam^S123ABC> for a user group, <!here>, <!channel> and <!everyone>, and <https://example.com|label> for a link. drafts_list returns mentions as the same tokens."
+
 func isFilesUploadEnabled() bool {
 	switch strings.ToLower(strings.TrimSpace(os.Getenv("SLACK_MCP_FILES_UPLOAD_TOOL"))) {
 	case "true", "1", "yes":
@@ -641,14 +645,14 @@ func NewMCPServer(provider *provider.ApiProvider, logger *zap.Logger, enabledToo
 			s.AddTool(mcp.NewTool(ToolDraftsCreate,
 				mcp.WithDescription("Create a draft. A date_scheduled draft will be SENT by Slack at that time and requires the channel to be allowed by SLACK_MCP_ADD_MESSAGE_TOOL."), mcp.WithTitleAnnotation("Create Draft"), mcp.WithDestructiveHintAnnotation(true),
 				mcp.WithString("channel_id", mcp.Required(), mcp.Description("Channel ID, or a channel name beginning with # or @.")),
-				mcp.WithString("text", mcp.Required(), mcp.Description("Draft message text.")), mcp.WithString("thread_ts", mcp.Description("Optional parent thread timestamp.")),
+				mcp.WithString("text", mcp.Required(), mcp.Description("Draft message text. "+draftMentionTokensHelp)), mcp.WithString("thread_ts", mcp.Description("Optional parent thread timestamp.")),
 				mcp.WithBoolean("broadcast", mcp.Description("Broadcast a threaded reply when posted.")), mcp.WithString("file_ids", mcp.Description("Comma-separated uploaded file IDs.")), mcp.WithString("date_scheduled", mcp.Description("Optional Unix seconds; Slack will send the draft at this time.")),
 			), draftsHandler.DraftsCreateHandler)
 		}
 		if shouldAddTool(ToolDraftsUpdate, enabledTools, "SLACK_MCP_DRAFTS_TOOL") {
 			s.AddTool(mcp.NewTool(ToolDraftsUpdate,
 				mcp.WithDescription("Update a draft using the ID and timestamp from drafts_list. The server pads client_last_updated_ts to Slack's required precision. The draft is looked up first: all its current destinations must be allowed by SLACK_MCP_DRAFTS_TOOL, and an already scheduled draft may only target a channel allowed by SLACK_MCP_ADD_MESSAGE_TOOL. Session authentication (xoxc/xoxd) only."), mcp.WithTitleAnnotation("Update Draft"), mcp.WithDestructiveHintAnnotation(true),
-				mcp.WithString("draft_id", mcp.Required(), mcp.Description("Draft ID from drafts_list.")), mcp.WithString("client_last_updated_ts", mcp.Required(), mcp.Description("LastUpdatedTs from drafts_list.")), mcp.WithString("channel_id", mcp.Required(), mcp.Description("Destination channel ID or #name/@user.")), mcp.WithString("text", mcp.Required(), mcp.Description("Updated draft text.")), mcp.WithString("thread_ts", mcp.Description("Optional parent thread timestamp.")), mcp.WithBoolean("broadcast", mcp.Description("Broadcast a threaded reply when posted.")), mcp.WithString("file_ids", mcp.Description("Comma-separated uploaded file IDs.")),
+				mcp.WithString("draft_id", mcp.Required(), mcp.Description("Draft ID from drafts_list.")), mcp.WithString("client_last_updated_ts", mcp.Required(), mcp.Description("LastUpdatedTs from drafts_list.")), mcp.WithString("channel_id", mcp.Required(), mcp.Description("Destination channel ID or #name/@user.")), mcp.WithString("text", mcp.Required(), mcp.Description("Updated draft text. "+draftMentionTokensHelp+" Keep the tokens from drafts_list in the text to keep the mentions in the draft.")), mcp.WithString("thread_ts", mcp.Description("Optional parent thread timestamp.")), mcp.WithBoolean("broadcast", mcp.Description("Broadcast a threaded reply when posted.")), mcp.WithString("file_ids", mcp.Description("Comma-separated uploaded file IDs.")),
 			), draftsHandler.DraftsUpdateHandler)
 		}
 		if shouldAddTool(ToolDraftsDelete, enabledTools, "SLACK_MCP_DRAFTS_TOOL") {

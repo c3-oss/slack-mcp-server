@@ -128,6 +128,30 @@ func TestUnitDraftTextExtractsRichText(t *testing.T) {
 	assert.Equal(t, "https://example.com/only", draftText(linkURL))
 }
 
+func TestUnitDraftTextRendersMentionsAsTokens(t *testing.T) {
+	raw := json.RawMessage(`[{"type":"rich_text","elements":[{"type":"rich_text_section","elements":[` +
+		`{"type":"text","text":"ask "},{"type":"user","user_id":"U123ABC"},{"type":"text","text":" in "},{"type":"channel","channel_id":"C456DEF"},` +
+		`{"type":"text","text":" cc "},{"type":"usergroup","usergroup_id":"S789GHI"},{"type":"text","text":" "},{"type":"broadcast","range":"here"}]}]}]`)
+	assert.Equal(t, "ask <@U123ABC> in <#C456DEF> cc <!subteam^S789GHI> <!here>", draftText(raw))
+
+	// Elements without an ID are skipped rather than rendered as empty tokens.
+	assert.Equal(t, "a", draftText(json.RawMessage(`[{"type":"rich_text_section","elements":[{"type":"text","text":"a"},{"type":"user"},{"type":"broadcast"}]}]`)))
+}
+
+func TestUnitDraftMentionsRoundTrip(t *testing.T) {
+	const original = "ask <@U123ABC> in <#C456DEF> cc <!subteam^S789GHI> <!here>\nsecond line"
+	blocks, err := json.Marshal(buildForwardCommentBlocks(original))
+	require.NoError(t, err)
+	assert.Equal(t, original, draftText(blocks))
+}
+
+func TestUnitDraftInputFromRequestBuildsMentionBlocks(t *testing.T) {
+	input := draftInputFromRequest(draftsRequest(map[string]any{}), "C1", "hi <@U123ABC>")
+	encoded, err := json.Marshal(input.Blocks)
+	require.NoError(t, err)
+	assert.JSONEq(t, `[{"type":"rich_text","elements":[{"type":"rich_text_section","elements":[{"type":"text","text":"hi "},{"type":"user","user_id":"U123ABC"}]}]}]`, string(encoded))
+}
+
 func TestUnitDraftTextToleratesUnexpectedBlocks(t *testing.T) {
 	assert.Equal(t, "", draftText(json.RawMessage(`{"unexpected":true}`)))
 	assert.Equal(t, "", draftText(json.RawMessage(`not-json`)))
@@ -279,7 +303,7 @@ func TestUnitDraftsCreateHandler(t *testing.T) {
 		result, err := newTestDraftsHandler(api).DraftsCreateHandler(context.Background(), draftsRequest(args))
 		require.NoError(t, err)
 		require.Len(t, api.createCalls, 1)
-		assert.Equal(t, edge.DraftInput{ChannelID: "C1", Text: "hello", ThreadTS: "1.2", Broadcast: true, FileIDs: []string{"F1", "F2"}}, api.createCalls[0])
+		assert.Equal(t, edge.DraftInput{ChannelID: "C1", Text: "hello", Blocks: buildForwardCommentBlocks("hello"), ThreadTS: "1.2", Broadcast: true, FileIDs: []string{"F1", "F2"}}, api.createCalls[0])
 		assert.Contains(t, resultText(t, result), "Dr1,C1,#general")
 	})
 
@@ -413,7 +437,7 @@ func TestUnitDraftsUpdateHandler(t *testing.T) {
 		assert.Equal(t, fakeDraftUpdate{
 			draftID:   "Dr1",
 			timestamp: "1700000000.1",
-			input:     edge.DraftInput{ChannelID: "C1", Text: "edited", FileIDs: []string{"F1"}},
+			input:     edge.DraftInput{ChannelID: "C1", Text: "edited", Blocks: buildForwardCommentBlocks("edited"), FileIDs: []string{"F1"}},
 		}, api.updateCalls[0])
 		assert.Contains(t, resultText(t, result), "Dr1,C1,#general")
 		assert.Equal(t, draftLookupLimit, api.listLimit)
