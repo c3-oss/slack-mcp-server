@@ -1,13 +1,37 @@
-# Slack MCP Server
+[![Tests][tests-shield]][tests-url]
+[![Release][release-shield]][release-url]
+[![GitHub tag][tag-shield]][tag-url]
 
-Model Context Protocol (MCP) server for Slack Workspaces. The most powerful MCP Slack server — supports Stdio, SSE and HTTP transports, proxy settings, DMs, Group DMs, Smart History fetch (by date or count), may work via OAuth or in complete stealth mode with no permissions and scopes in Workspace 😏.
+# `slack-mcp-server`
+
+> Slack conversations, search and tools for MCP clients
+
+Connect an MCP client to Slack over stdio, SSE or HTTP. Browse threads, search messages and review unread conversations.
 
 > [!IMPORTANT]  
 > We need your support! Each month, over 30,000 engineers visit this repository, and more than 9,000 are already using it.
 > 
 > If you appreciate the work our [contributors](https://github.com/c3-oss/slack-mcp-server/graphs/contributors) have put into this project, please consider giving the repository a star.
 
-This feature-rich Slack MCP Server has:
+[tests-shield]: https://img.shields.io/github/actions/workflow/status/c3-oss/slack-mcp-server/unit-tests.yaml?label=tests&logo=github&style=flat-square
+[tests-url]: https://github.com/c3-oss/slack-mcp-server/actions/workflows/unit-tests.yaml
+[release-shield]: https://img.shields.io/github/actions/workflow/status/c3-oss/slack-mcp-server/release.yml?label=release&logo=github&style=flat-square
+[release-url]: https://github.com/c3-oss/slack-mcp-server/actions/workflows/release.yml
+[tag-shield]: https://img.shields.io/github/tag/c3-oss/slack-mcp-server.svg?logo=git&logoColor=FFF&style=flat-square
+[tag-url]: https://github.com/c3-oss/slack-mcp-server/tags
+
+
+## Analytics demo
+
+![Analytics](images/feature-1.gif)
+
+
+## Message demo
+
+![Add Message](images/feature-2.gif)
+
+
+## Features
 - **Stealth and OAuth Modes**: Run the server without requiring additional permissions or bot installations (stealth mode), or use secure OAuth tokens for access without needing to refresh or extract tokens from the browser (OAuth mode).
 - **Enterprise Workspaces Support**: Possibility to integrate with Enterprise Slack setups.
 - **Channel and Thread Support with `#Name` `@Lookup`**: Fetch messages from channels and threads, including activity messages, and retrieve channels using their names (e.g., #general) as well as their IDs.
@@ -22,7 +46,10 @@ This feature-rich Slack MCP Server has:
 - **Cache support**: Cache users and channels for faster access.
 - **Stdio/SSE/HTTP Transports & Proxy Support**: Use the server with any MCP client that supports Stdio, SSE or HTTP transports, and configure it to route outgoing requests through a proxy if needed.
 
-## This repository continues from [korotovsky/slack-mcp-server v1.3.0](https://github.com/korotovsky/slack-mcp-server/releases/tag/v1.3.0)
+
+## Project history
+
+This repository continues from [korotovsky/slack-mcp-server v1.3.0](https://github.com/korotovsky/slack-mcp-server/releases/tag/v1.3.0)
 
 Releases after that tag are published by c3-oss. The Go module is `github.com/c3-oss/slack-mcp-server`, the npm package is `@c3-oss/slack-mcp-server`, and the container image is `ghcr.io/c3-oss/slack-mcp-server`. GoReleaser publishes GitHub releases with an SPDX SBOM, and npm packages use trusted publishing via OIDC. This distribution does not publish the DXT package.
 
@@ -32,13 +59,6 @@ Releases after that tag are published by c3-oss. The Go module is `github.com/c3
 - **v1.6.0:** `drafts_list`, `drafts_create`, `drafts_update`, and `drafts_delete` require `xoxc`/`xoxd` authentication. Write tools stay off unless `SLACK_MCP_DRAFTS_TOOL` allows the channel. A `date_scheduled` draft is sent by Slack, and that destination must also be allowed by the same rule as `conversations_add_message` (`SLACK_MCP_ADD_MESSAGE_TOOL`).
 - **v1.7.0:** `saved_list` lists Saved and To-dos. `drafts_list` returns one row per destination, nested rich text, and later pages. Go modules include the `golang.org/x/net` fix, and the container image builds with Go 1.26.
 
-### Analytics Demo
-
-![Analytics](images/feature-1.gif)
-
-### Add Message Demo
-
-![Add Message](images/feature-2.gif)
 
 ## Tools
 
@@ -316,6 +336,7 @@ Delete a draft. With an allow-all `SLACK_MCP_DRAFTS_TOOL` policy and an explicit
 
 Draft write tools (`drafts_create`, `drafts_update`, `drafts_delete`) are controlled by `SLACK_MCP_DRAFTS_TOOL`: `true`, `1`, or `yes` enables all channels; a comma-separated list of channel IDs is an allowlist; `!`-prefixed IDs form a denylist. When it is empty, a write tool is only available if listed by exact name in `SLACK_MCP_ENABLED_TOOLS`. Slack keeps one active draft per conversation, so creating a draft replaces any existing draft in the same conversation.
 
+
 ## Resources
 
 The Slack MCP Server exposes two special directory resources for easy access to workspace metadata:
@@ -344,7 +365,8 @@ Fetches a CSV directory of all users in the workspace.
   - `userName`: Slack username (e.g., `john`)
   - `realName`: User’s real name (e.g., `John Doe`)
 
-## Setup Guide
+
+## Setup guide
 
 - [Authentication Setup](docs/01-authentication-setup.md)
 - [Installation](docs/02-installation.md)
@@ -405,10 +427,21 @@ npx @modelcontextprotocol/inspector go run mcp/mcp-server.go --transport stdio
 tail -n 20 -f ~/Library/Logs/Claude/mcp*.log
 ```
 
+
 ## Security
 
 - Never share API tokens
 - Keep .env files secure and private
+
+
+## Documentation map
+
+[Documentation index](docs/README.md)
+
+- [Installation](docs/02-installation.md)
+- [Configure your MCP client](docs/03-configuration-and-usage.md)
+- [Tool reference](#tools)
+
 
 ## License
 
