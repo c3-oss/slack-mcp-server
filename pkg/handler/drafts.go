@@ -12,6 +12,7 @@ import (
 	"github.com/c3-oss/slack-mcp-server/pkg/provider/edge"
 	"github.com/gocarina/gocsv"
 	"github.com/mark3labs/mcp-go/mcp"
+	"github.com/slack-go/slack"
 	"go.uber.org/zap"
 )
 
@@ -62,6 +63,9 @@ type DraftsHandler struct {
 	logger         *zap.Logger
 	channelName    func(channelID string) string
 	resolveChannel func(ctx context.Context, channel string) (string, error)
+	// uploadFiles uploads validated local files without sharing them anywhere
+	// and returns their Slack file IDs.
+	uploadFiles func(ctx context.Context, files []uploadFile) ([]string, error)
 }
 
 // NewDraftsHandler wires the draft tools to the API provider and reuses the
@@ -79,7 +83,75 @@ func NewDraftsHandler(apiProvider *provider.ApiProvider, logger *zap.Logger, con
 			return channelID
 		},
 		resolveChannel: convHandler.resolveChannelID,
+		uploadFiles: func(ctx context.Context, files []uploadFile) ([]string, error) {
+			return uploadPrivateFiles(ctx, apiProvider.Slack(), files)
+		},
 	}
+}
+
+// uploadPrivateFiles uploads validated local files and completes the upload
+// with no channel, thread, comment or blocks, so Slack keeps the files private
+// and only the draft refers to them. It returns the new file IDs.
+func uploadPrivateFiles(ctx context.Context, client provider.SlackAPI, files []uploadFile) ([]string, error) {
+	uploaded, err := uploadLocalFiles(ctx, client, files, slack.CompleteUploadExternalParameters{})
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0, len(uploaded))
+	for _, file := range uploaded {
+		ids = append(ids, file.ID)
+	}
+	return ids, nil
+}
+
+// draftFilePaths reads file_paths for the draft tools. Unlike GetStringSlice it
+// rejects a value that is not an array of strings instead of dropping it.
+func draftFilePaths(request mcp.CallToolRequest) ([]string, error) {
+	raw, ok := request.GetArguments()["file_paths"]
+	if !ok {
+		return nil, nil
+	}
+	switch value := raw.(type) {
+	case []string:
+		return value, nil
+	case []any:
+		paths := make([]string, 0, len(value))
+		for _, item := range value {
+			path, ok := item.(string)
+			if !ok {
+				return nil, errors.New("file_paths must be an array of strings")
+			}
+			paths = append(paths, path)
+		}
+		return paths, nil
+	}
+	return nil, errors.New("file_paths must be an array of strings")
+}
+
+// checkScheduledDraftFiles refuses a scheduled draft that carries a file when
+// uploads are enabled for drafts only (SLACK_MCP_FILES_UPLOAD_TOOL=drafts).
+// Slack sends a scheduled draft without anyone reviewing it, and that mode
+// promises that nothing is posted with a file. It runs before any upload.
+func checkScheduledDraftFiles(toolName string, scheduled bool, files []uploadFile, fileIDs []string) error {
+	if !scheduled || FilesUploadForMessages() || !FilesUploadForDrafts() || (len(files) == 0 && len(fileIDs) == 0) {
+		return nil
+	}
+	return fmt.Errorf("%s refused: a scheduled draft is sent by Slack without review, so with SLACK_MCP_FILES_UPLOAD_TOOL=drafts it cannot carry files (file_paths or file_ids); set it to true to allow this", toolName)
+}
+
+// attachUploads uploads the validated files and appends their IDs to the
+// draft's file_ids.
+func (h *DraftsHandler) attachUploads(ctx context.Context, input *edge.DraftInput, files []uploadFile) error {
+	if len(files) == 0 {
+		return nil
+	}
+	ids, err := h.uploadFiles(ctx, files)
+	if err != nil {
+		h.logger.Error("Draft file upload failed", zap.Error(err))
+		return err
+	}
+	input.FileIDs = append(input.FileIDs, ids...)
+	return nil
 }
 
 // DraftsListHandler lists the user's drafts as CSV.
@@ -128,6 +200,14 @@ func (h *DraftsHandler) DraftsCreateHandler(ctx context.Context, request mcp.Cal
 	if channel == "" || text == "" {
 		return nil, errors.New("channel_id and text are required parameters")
 	}
+	paths, err := draftFilePaths(request)
+	if err != nil {
+		return nil, err
+	}
+	files, err := validateDraftUploadPaths(paths)
+	if err != nil {
+		return nil, err
+	}
 	channelID, err := h.resolveAllowedChannel(ctx, draftsCreateTool, policy, channel)
 	if err != nil {
 		return nil, err
@@ -139,6 +219,13 @@ func (h *DraftsHandler) DraftsCreateHandler(ctx context.Context, request mcp.Cal
 		if err := checkSchedulingAllowed(channelID); err != nil {
 			return nil, err
 		}
+	}
+	if err := checkScheduledDraftFiles(draftsCreateTool, input.DateScheduled != "", files, input.FileIDs); err != nil {
+		return nil, err
+	}
+
+	if err := h.attachUploads(ctx, &input, files); err != nil {
+		return nil, err
 	}
 
 	draft, err := h.slack().DraftsCreate(ctx, input)
@@ -167,6 +254,14 @@ func (h *DraftsHandler) DraftsUpdateHandler(ctx context.Context, request mcp.Cal
 	if draftID == "" || lastUpdatedTs == "" || channel == "" || text == "" {
 		return nil, errors.New("draft_id, client_last_updated_ts, channel_id and text are required parameters")
 	}
+	paths, err := draftFilePaths(request)
+	if err != nil {
+		return nil, err
+	}
+	files, err := validateDraftUploadPaths(paths)
+	if err != nil {
+		return nil, err
+	}
 	channelID, err := h.resolveAllowedChannel(ctx, draftsUpdateTool, policy, channel)
 	if err != nil {
 		return nil, err
@@ -184,7 +279,20 @@ func (h *DraftsHandler) DraftsUpdateHandler(ctx context.Context, request mcp.Cal
 		}
 	}
 
-	draft, err := h.slack().DraftsUpdate(ctx, draftID, lastUpdatedTs, draftInputFromRequest(request, channelID, text))
+	input := draftInputFromRequest(request, channelID, text)
+	if err := checkScheduledDraftFiles(draftsUpdateTool, isScheduled(existing), files, input.FileIDs); err != nil {
+		return nil, err
+	}
+	// Avoid uploading files for a known stale edit. Slack still checks the
+	// timestamp on update in case the draft changes during the upload.
+	if len(files) > 0 && !existing.MatchesTimestamp(lastUpdatedTs) {
+		return nil, errors.New("draft changed since it was listed; refresh drafts_list before uploading files")
+	}
+	if err := h.attachUploads(ctx, &input, files); err != nil {
+		return nil, err
+	}
+
+	draft, err := h.slack().DraftsUpdate(ctx, draftID, lastUpdatedTs, input)
 	if err != nil {
 		h.logger.Error("DraftsUpdate failed", zap.Error(err))
 		return nil, fmt.Errorf("failed to update draft: %w", err)
@@ -392,6 +500,10 @@ func draftInputFromRequest(request mcp.CallToolRequest, channelID, text string) 
 	return edge.DraftInput{
 		ChannelID: channelID,
 		Text:      text,
+		// Slack tokens in the text (<@U123>, <#C123>, <!subteam^S123>, <!here>,
+		// <https://example.com|label>) become structured rich-text elements,
+		// the same way conversations_forward_message treats its comment.
+		Blocks:    buildForwardCommentBlocks(text),
 		ThreadTS:  request.GetString("thread_ts", ""),
 		Broadcast: request.GetBool("broadcast", false),
 		FileIDs:   fileIDs,
@@ -400,15 +512,22 @@ func draftInputFromRequest(request mcp.CallToolRequest, channelID, text string) 
 
 // richTextNode is one rich-text element. Elements nests further rich-text nodes.
 type richTextNode struct {
-	Type     string          `json:"type"`
-	Text     string          `json:"text"`
-	URL      string          `json:"url"`
-	Elements json.RawMessage `json:"elements"`
+	Type        string          `json:"type"`
+	Text        string          `json:"text"`
+	URL         string          `json:"url"`
+	UserID      string          `json:"user_id"`
+	ChannelID   string          `json:"channel_id"`
+	UsergroupID string          `json:"usergroup_id"`
+	Range       string          `json:"range"`
+	Elements    json.RawMessage `json:"elements"`
 }
 
-// draftText extracts plain text from rich-text blocks. Text leaves contribute
-// their text, links contribute their text or otherwise their URL, and unknown
-// leaves are skipped. Nesting, including rich_text_list sections, is walked
+// draftText extracts text from rich-text blocks. Text leaves contribute their
+// text, links contribute their text or otherwise their URL, and user, channel,
+// usergroup and broadcast elements are written back as the Slack tokens
+// drafts_create and drafts_update turn into mentions (<@U123>, <#C123>,
+// <!subteam^S123>, <!here>), so a list followed by an update preserves mentions.
+// Unknown leaves are skipped. Nesting, including rich_text_list sections, is walked
 // in full.
 func draftText(raw json.RawMessage) string {
 	var text strings.Builder
@@ -433,6 +552,22 @@ func appendRichText(text *strings.Builder, raw json.RawMessage) {
 				text.WriteString(node.Text)
 			} else {
 				text.WriteString(node.URL)
+			}
+		case "user":
+			if node.UserID != "" {
+				text.WriteString("<@" + node.UserID + ">")
+			}
+		case "channel":
+			if node.ChannelID != "" {
+				text.WriteString("<#" + node.ChannelID + ">")
+			}
+		case "usergroup":
+			if node.UsergroupID != "" {
+				text.WriteString("<!subteam^" + node.UsergroupID + ">")
+			}
+		case "broadcast":
+			if node.Range != "" {
+				text.WriteString("<!" + node.Range + ">")
 			}
 		}
 		appendRichText(text, node.Elements)

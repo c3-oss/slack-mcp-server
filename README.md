@@ -84,7 +84,7 @@ Add a message to a public channel, private channel, or direct message (DM, or IM
 
 > **Note:** Posting messages is disabled by default for safety. To enable, set the `SLACK_MCP_ADD_MESSAGE_TOOL` environment variable. If set to a comma-separated list of channel IDs, posting is enabled only for those specific channels. See the Environment Variables section below for details.
 
-File uploads are enabled with `SLACK_MCP_FILES_UPLOAD_TOOL`. Every uploaded file must be inside a directory listed in `SLACK_MCP_FILES_UPLOAD_PATHS`.
+File uploads are enabled with `SLACK_MCP_FILES_UPLOAD_TOOL` set to `true`, `1`, or `yes`. Every uploaded file must be inside a directory listed in `SLACK_MCP_FILES_UPLOAD_PATHS`. The value `drafts` enables uploads for `drafts_create` and `drafts_update` only and leaves this tool without `file_paths`. Uploading here posts the message at once.
 
 - **Parameters:**
   - `channel_id` (string, required): ID of the channel in format `Cxxxxxxxxxx` or its name starting with `#...` or `@...` aka `#general` or `@username_dm`.
@@ -288,7 +288,7 @@ Clear every completed To-do. This removes all items with `state="completed"`.
 - **Parameters:** None.
 
 ### 20. drafts_list
-List the authenticated user's unsent message drafts. Returns CSV with columns `DraftID`, `ChannelID`, `ChannelName`, `ThreadTs`, `Broadcast`, `Text`, `FileIDs`, `LastUpdatedTs`, `DateScheduled`, `DateCreated`, `IsSent`. Each destination is its own row, and the draft-level columns are repeated on every destination row. A draft with no destinations produces one row with empty `ChannelID`, `ChannelName`, and `ThreadTs` and `Broadcast` false. Use `DraftID` and `LastUpdatedTs` for `drafts_update` and `drafts_delete`.
+List the authenticated user's unsent message drafts. Returns CSV with columns `DraftID`, `ChannelID`, `ChannelName`, `ThreadTs`, `Broadcast`, `Text`, `FileIDs`, `LastUpdatedTs`, `DateScheduled`, `DateCreated`, `IsSent`. Each destination is its own row, and the draft-level columns are repeated on every destination row. A draft with no destinations produces one row with empty `ChannelID`, `ChannelName`, and `ThreadTs` and `Broadcast` false. User, channel, user group and `@here`/`@channel`/`@everyone` mentions in `Text` are written as the Slack tokens `<@U…>`, `<#C…>`, `<!subteam^S…>` and `<!here>`; links keep their label, or their URL when they have none. Use `DraftID` and `LastUpdatedTs` for `drafts_update` and `drafts_delete`.
 
 `limit` is the maximum number of drafts to return. Later pages are requested until that maximum is reached, Slack returns no further cursor, or a cursor repeats. Omitting `limit` still requests later pages, with no client maximum. A trailing line `draft_list_truncated` means Slack reported more drafts without a cursor.
 
@@ -305,10 +305,11 @@ Create a draft addressed to a channel, DM, or thread. The draft appears in the c
 
 - **Parameters:**
   - `channel_id` (string, required): Channel ID (`Cxxxxxxxxxx`, `Dxxxxxxxxxx`) or a name starting with `#` or `@` (e.g., `#general`, `@username`).
-  - `text` (string, required): Draft message text.
+  - `text` (string, required): Draft message text. Slack-style tokens become rich-text mentions: `<@U123ABC>` (user), `<#C123ABC>` (channel), `<!subteam^S123ABC>` (user group), `<!here>`, `<!channel>`, `<!everyone>` (an optional `|label` after the ID or name is ignored), and `<https://example.com|label>` (link). Text without tokens is stored as plain text, newlines included. A plain `@name` is not looked up.
   - `thread_ts` (string, optional): Parent message timestamp, to draft a thread reply.
   - `broadcast` (boolean, default `false`): Also send the thread reply to the channel when posted. Only used with `thread_ts`.
   - `file_ids` (string, optional): Comma-separated IDs of already uploaded files to attach.
+  - `file_paths` (array of strings, optional): Absolute paths of local files to upload and attach. Available when `SLACK_MCP_FILES_UPLOAD_TOOL` is `drafts`, `true`, `1`, or `yes`; every file must be inside a directory listed in `SLACK_MCP_FILES_UPLOAD_PATHS`. The upload names no channel, so the files stay private until the draft is sent. Their IDs are added to `file_ids`. If the draft call fails after the upload (for example a stale `client_last_updated_ts`), the uploaded file stays behind as a private, unattached file and a retry uploads it again. With `SLACK_MCP_FILES_UPLOAD_TOOL=drafts`, a draft with `date_scheduled` cannot carry any file (`file_paths` or `file_ids`), because Slack sends it without review; use `true` to allow that.
   - `date_scheduled` (string, optional): Unix timestamp in seconds. **Slack sends the draft automatically at this time**, so the channel must also be allowed by `SLACK_MCP_ADD_MESSAGE_TOOL` (or `conversations_add_message` must be explicitly enabled).
 
 ### 22. drafts_update
@@ -320,10 +321,11 @@ Replace the text and destination of an existing draft. Returns the updated draft
   - `draft_id` (string, required): `DraftID` from `drafts_list` output.
   - `client_last_updated_ts` (string, required): `LastUpdatedTs` from `drafts_list` output. Padding to Slack's 7-decimal precision is automatic.
   - `channel_id` (string, required): Destination channel ID or `#name`/`@username`.
-  - `text` (string, required): New draft text.
+  - `text` (string, required): New draft text. The same Slack-style tokens as in `drafts_create` become mentions. `drafts_list` returns mentions as these tokens, so passing a listed text back keeps them.
   - `thread_ts` (string, optional): Parent message timestamp, to make it a thread reply.
   - `broadcast` (boolean, default `false`): Also send the thread reply to the channel when posted. Only used with `thread_ts`.
   - `file_ids` (string, optional): Comma-separated IDs of already uploaded files to attach.
+  - `file_paths` (array of strings, optional): Absolute paths of local files to upload and attach. Available when `SLACK_MCP_FILES_UPLOAD_TOOL` is `drafts`, `true`, `1`, or `yes`; every file must be inside a directory listed in `SLACK_MCP_FILES_UPLOAD_PATHS`. The upload names no channel, so the files stay private until the draft is sent. Their IDs are added to `file_ids`. The draft's files are replaced by `file_ids` plus these uploads, so pass the existing `FileIDs` from `drafts_list` to keep the files already on the draft. If the draft call fails after the upload (for example a stale `client_last_updated_ts`), the uploaded file stays behind as a private, unattached file and a retry uploads it again. With `SLACK_MCP_FILES_UPLOAD_TOOL=drafts`, an already scheduled draft cannot be updated with any file (`file_paths` or `file_ids`), because Slack sends it without review; use `true` to allow that.
 
 ### 23. drafts_delete
 Delete a draft. With an allow-all `SLACK_MCP_DRAFTS_TOOL` policy and an explicit `client_last_updated_ts`, the draft is deleted directly. Otherwise it is looked up first, and deletion is refused when the draft is not found, its destination is unknown, or any of its destination channels is not allowed.
@@ -396,7 +398,7 @@ Fetches a CSV directory of all users in the workspace.
 | `SLACK_MCP_FORWARD_MESSAGE_TOOL`  | No        | `nil`                     | Enable native forwarding via `conversations_forward_message` for `xoxc`/`xoxd` sessions. Set to `true` for all destination channels, a comma-separated destination-channel allowlist, or a `!`-prefixed denylist. If empty, the tool is only registered when explicitly listed in `SLACK_MCP_ENABLED_TOOLS`. |
 | `SLACK_MCP_ADD_MESSAGE_MARK`      | No        | `nil`                     | When `conversations_add_message` is enabled (via `SLACK_MCP_ADD_MESSAGE_TOOL` or `SLACK_MCP_ENABLED_TOOLS`), setting this to `true` will automatically mark sent messages as read.                                                                                                        |
 | `SLACK_MCP_ADD_MESSAGE_UNFURLING` | No        | `nil`                     | For messages without `file_paths`, enable Slack link unfurling or set a comma-separated domain whitelist such as `github.com,slack.com`. If text contains whitelisted and unknown domains, unfurling is disabled.                                                |
-| `SLACK_MCP_FILES_UPLOAD_TOOL`     | No        | `nil`                     | Enable the `file_paths` parameter on `conversations_add_message` by setting it to `true`, `1`, or `yes`.                                                                                                                   |
+| `SLACK_MCP_FILES_UPLOAD_TOOL`     | No        | `nil`                     | Enable the `file_paths` parameter: `true`, `1`, or `yes` for `conversations_add_message`, `drafts_create` and `drafts_update`; `drafts` for the two draft tools only. Empty or any other value disables uploads.                                                                                                                   |
 | `SLACK_MCP_FILES_UPLOAD_PATHS`    | No        | `nil`                     | Comma-separated absolute directories whose files may be uploaded. Files in nested directories are allowed; resolved paths must remain inside an allowed directory.                                                       |
 | `SLACK_MCP_REACTION_TOOL`        | No        | `nil`                     | Enable `reactions_add` and `reactions_remove` tools by setting to `true` for all channels, a comma-separated list of channel IDs to whitelist specific channels, or use `!` before a channel ID to allow all except specified ones. If empty, the tools are only registered when explicitly listed in `SLACK_MCP_ENABLED_TOOLS`. |
 | `SLACK_MCP_ATTACHMENT_TOOL`      | No        | `nil`                     | Enable the `attachment_get_data` tool by setting to `true`, `1`, or `yes`. Does not support channel-level restrictions. If empty, the tool is only registered when explicitly listed in `SLACK_MCP_ENABLED_TOOLS`. |
