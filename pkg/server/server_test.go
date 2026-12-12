@@ -620,3 +620,9 @@ func newDraftWriteToolHasFilePaths(name string) bool {
 	_, hasText := tool.InputSchema.Properties["text"]
 	return hasFilePaths && hasText
 }
+
+func TestUnitDraftMentionTokensHelp(t *testing.T) {
+	for _, token := range []string{"<@U123ABC>", "<#C123ABC>", "<!subteam^S123ABC>", "<!here>", "<https://example.com|label>"} {
+		assert.Contains(t, draftMentionTokensHelp, token)
+	}
+}

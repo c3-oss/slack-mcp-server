@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/slack-go/slack"
 	"github.com/stretchr/testify/require"
 )
 
@@ -82,6 +83,18 @@ func TestUnitDraftsCreateFormAndUUID(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEqual(t, form.Get("client_msg_id"), second.form.Get("client_msg_id"))
 	require.Equal(t, "1800000000", second.form.Get("date_scheduled"))
+}
+
+func TestUnitDraftsCreateUsesStructuredBlocks(t *testing.T) {
+	var captured capturedDraftRequest
+	client := newDraftClient(t, `{"ok":true,"draft":{"id":"D1"}}`, &captured)
+	blocks := []slack.Block{slack.NewRichTextBlock("", slack.NewRichTextSection(
+		slack.NewRichTextSectionTextElement("hi ", nil),
+		slack.NewRichTextSectionUserElement("U123ABC", nil),
+	))}
+	_, err := client.DraftsCreate(context.Background(), DraftInput{ChannelID: "C1", Text: "hi <@U123ABC>", Blocks: blocks})
+	require.NoError(t, err)
+	require.JSONEq(t, `[{"type":"rich_text","elements":[{"type":"rich_text_section","elements":[{"type":"text","text":"hi "},{"type":"user","user_id":"U123ABC"}]}]}]`, captured.form.Get("blocks"))
 }
 
 func requireWebclientFields(t *testing.T, form url.Values, reason string) {

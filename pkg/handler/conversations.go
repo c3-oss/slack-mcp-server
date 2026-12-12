@@ -49,7 +49,7 @@ var slackMessageTimestampPattern = regexp.MustCompile(`^[0-9]+\.[0-9]{6}$`)
 var slackChannelIDPattern = regexp.MustCompile(`^[A-Z][A-Z0-9]{2,}$`)
 var slackUserIDPattern = regexp.MustCompile(`^[UW][A-Z0-9]{2,}$`)
 var slackUsergroupIDPattern = regexp.MustCompile(`^S[A-Z0-9]{2,}$`)
-var forwardCommentTokenPattern = regexp.MustCompile(`<[^>\n]+>`)
+var forwardCommentTokenPattern = regexp.MustCompile(`<[^<>\n]+>`)
 
 type Message struct {
 	MsgID         string `json:"msgID"`
@@ -463,7 +463,7 @@ func forwardCommentTokenElement(token string) (slack.RichTextSectionElement, boo
 	inner := strings.TrimSuffix(strings.TrimPrefix(token, "<"), ">")
 
 	if strings.HasPrefix(inner, "@") {
-		userID := strings.TrimPrefix(inner, "@")
+		userID := strings.SplitN(strings.TrimPrefix(inner, "@"), "|", 2)[0]
 		if slackUserIDPattern.MatchString(userID) {
 			return slack.NewRichTextSectionUserElement(userID, nil), true
 		}
@@ -487,7 +487,7 @@ func forwardCommentTokenElement(token string) (slack.RichTextSectionElement, boo
 	}
 
 	if strings.HasPrefix(inner, "!") {
-		rangeName := strings.TrimPrefix(inner, "!")
+		rangeName := strings.SplitN(strings.TrimPrefix(inner, "!"), "|", 2)[0]
 		switch rangeName {
 		case "channel", "everyone", "here":
 			return slack.NewRichTextSectionBroadcastElement(rangeName), true
