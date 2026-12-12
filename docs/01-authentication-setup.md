@@ -1,12 +1,14 @@
-### 1. Authentication Setup
+# Authentication setup
+
+[Documentation index](README.md)
 
 Open up your Slack in your browser and login.
 
 > **Note**: You only need one of the following: an `xoxp-*` User OAuth token, an `xoxb-*` Bot token, or both `xoxc-*` and `xoxd-*` session tokens. User/Bot tokens are more secure and do not require a browser session. If multiple are provided, priority is `xoxp` > `xoxb` > `xoxc/xoxd`.
 
-#### Option 1: Using `SLACK_MCP_XOXC_TOKEN`/`SLACK_MCP_XOXD_TOKEN` (Browser session)
+## Option 1: Using `SLACK_MCP_XOXC_TOKEN`/`SLACK_MCP_XOXD_TOKEN` (Browser session)
 
-##### Lookup `SLACK_MCP_XOXC_TOKEN`
+### Lookup `SLACK_MCP_XOXC_TOKEN`
 
 - Open your browser's Developer Console.
 - In Firefox, under `Tools -> Browser Tools -> Web Developer tools` in the menu bar
@@ -20,7 +22,7 @@ Open up your Slack in your browser and login.
 Token value is printed right after the executed command (it starts with
 `xoxc-`), save it somewhere for now.
 
-##### Lookup `SLACK_MCP_XOXD_TOKEN`
+### Lookup `SLACK_MCP_XOXD_TOKEN`
 
 - Switch to "Application" tab and select "Cookies" in the left navigation pane.
 - Find the cookie with the name `d`.  That's right, just the letter `d`.
@@ -28,7 +30,7 @@ Token value is printed right after the executed command (it starts with
 - Press Ctrl+C or Cmd+C to copy it's value to clipboard.
 - Save it for later.
 
-#### Option 2: Using `SLACK_MCP_XOXP_TOKEN` (User OAuth)
+## Option 2: Using `SLACK_MCP_XOXP_TOKEN` (User OAuth)
 
 Instead of using browser-based tokens (`xoxc`/`xoxd`), you can use a User OAuth token:
 
@@ -54,7 +56,7 @@ Instead of using browser-based tokens (`xoxc`/`xoxd`), you can use a User OAuth 
 3. Install the app to your workspace
 4. Copy the "User OAuth Token" (starts with `xoxp-`)
 
-##### App manifest (preconfigured scopes)
+### App manifest (preconfigured scopes)
 To create the app from a manifest with permissions preconfigured, use the following code snippet:
 
 ```json
@@ -92,7 +94,7 @@ To create the app from a manifest with permissions preconfigured, use the follow
 }
 ```
 
-#### Option 3: Using `SLACK_MCP_XOXB_TOKEN` (Bot Token)
+## Option 3: Using `SLACK_MCP_XOXB_TOKEN` (Bot Token)
 
 You can also use a Bot token instead of a User token:
 

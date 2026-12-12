@@ -1,8 +1,10 @@
-## 3. Configuration and Usage
+# Configuration and usage
+
+[Documentation index](README.md)
 
 You can configure the MCP server using command line arguments and environment variables.
 
-### Using Cursor Installer
+## Using Cursor Installer
 
 The MCP server can be installed using the Cursor One-Click method.
 
@@ -15,7 +17,7 @@ Below are prepared configurations:
 > [!IMPORTANT]
 > Remember to replace tokens in the configuration with your own tokens, as they are just examples.
 
-### Using npx
+## Using npx
 
 If you have npm installed, this is the fastest way to get started with `slack-mcp-server` on Claude Desktop.
 
@@ -139,10 +141,10 @@ Open your `claude_desktop_config.json` and add the mcp server to the list of `mc
 }
 ```
 
-Please see [Docker](#Using-Docker) for more information.
+Please see [Docker](#using-docker) for more information.
 </details>
 
-### Using npx with `sse` transport:
+## Using npx with `sse` transport:
 
 In case you would like to run it in `sse` mode, then you  should use `mcp-remote` wrapper for Claude Desktop and deploy/expose MCP server somewhere e.g. with `ngrok` or `docker-compose`.
 
@@ -190,7 +192,7 @@ In case you would like to run it in `sse` mode, then you  should use `mcp-remote
 ```
 </details>
 
-### TLS and Exposing to the Internet
+## TLS and Exposing to the Internet
 
 There are several reasons why you might need to setup HTTPS for your SSE.
 - `mcp-remote` is capable to handle only https schemes;
@@ -204,7 +206,7 @@ ngrok http 3001
 
 and then use the endpoint `https://903d-xxx-xxxx-xxxx-10b4.ngrok-free.app` for your `mcp-remote` argument.
 
-### Using Docker
+## Using Docker
 
 For detailed information about all environment variables, see [Environment Variables](https://github.com/c3-oss/slack-mcp-server?tab=readme-ov-file#environment-variables).
 
@@ -229,7 +231,7 @@ docker network create app-tier
 docker-compose up -d
 ```
 
-### Console Arguments
+## Console Arguments
 
 | Argument                    | Required ? | Description                                                                                                                                                                                                         |
 |-----------------------------|------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
@@ -238,7 +240,7 @@ docker-compose up -d
 
 Draft tools (`drafts_list`, `drafts_create`, `drafts_update`, `drafts_delete`) require browser session authentication (`xoxc`/`xoxd`). Use IDs and timestamps from `drafts_list`; the server pads `client_last_updated_ts`. Scheduled drafts are SENT by Slack at the scheduled time and require the destination channel to be allowed by `SLACK_MCP_ADD_MESSAGE_TOOL` (or `conversations_add_message` explicitly enabled). With an allow-all drafts policy and an explicit delete timestamp, `drafts_delete` deletes directly; otherwise it looks up the draft and refuses if missing, the destination is unknown, or the channel is not allowed. `SLACK_MCP_DRAFTS_TOOL` accepts `true`/`1`/`yes`, comma-separated allowlists, or `!` denylists; when empty, write tools require exact-name listing in `SLACK_MCP_ENABLED_TOOLS`.
 
-### Environment Variables
+## Environment Variables
 
 | Variable                          | Required? | Default                   | Description                                                                                                                                                                                                                                                                               |
 |-----------------------------------|-----------|---------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
@@ -271,9 +273,9 @@ Draft tools (`drafts_list`, `drafts_create`, `drafts_update`, `drafts_delete`) r
 | `SLACK_MCP_LOG_LEVEL`             | No        | `info`                    | Log-level for stdout or stderr. Valid values are: `debug`, `info`, `warn`, `error`, `panic` and `fatal`                                                                                                                                                                                   |
 | `SLACK_MCP_ENABLED_TOOLS`         | No        | `nil`                     | Comma-separated list of tools to register. If empty, all read-only tools and usergroups tools are registered; write tools (`conversations_add_message`, `conversations_edit_message`, `conversations_delete_message`, `conversations_forward_message`, `reactions_add`, `reactions_remove`, `attachment_get_data`, `drafts_create`, `drafts_update`, `drafts_delete`) require their specific env var to be set OR must be explicitly listed here. An explicitly listed message tool allows all channels when its own channel policy is empty. Configured channel restrictions still apply. Available tools: `conversations_history`, `conversations_replies`, `conversations_add_message`, `conversations_edit_message`, `conversations_delete_message`, `conversations_forward_message`, `reactions_add`, `reactions_remove`, `attachment_get_data`, `conversations_search_messages`, `conversations_join`, `conversations_leave`, `conversations_unreads`, `conversations_mark`, `channels_list`, `channels_me`, `usergroups_list`, `usergroups_me`, `usergroups_create`, `usergroups_update`, `usergroups_users_update`, `users_search`, `saved_list`, `saved_update`, `saved_clear_completed`, `drafts_list`, `drafts_create`, `drafts_update`, `drafts_delete`. |
 
-### Tool Registration and Permissions
+## Tool Registration and Permissions
 
-#### Overview
+### Overview
 
 Tools are controlled at two levels:
 - **Registration** (`SLACK_MCP_ENABLED_TOOLS`) — determines which tools are visible to MCP clients
@@ -285,7 +287,7 @@ Write tools (`conversations_add_message`, `conversations_edit_message`, `convers
 
 Usergroups tools (`usergroups_list`, `usergroups_me`, `usergroups_create`, `usergroups_update`, `usergroups_users_update`) are **registered by default**. They require appropriate OAuth scopes (`usergroups:read` for read operations, `usergroups:write` for write operations).
 
-#### Examples
+### Examples
 
 **Example 1: Read-only mode (default)**
 
@@ -326,7 +328,7 @@ Enable uploads on the existing message tool and list the directories that contai
 }
 ```
 
-To let `drafts_create` and `drafts_update` attach local files without letting `conversations_add_message` upload anything, set `SLACK_MCP_FILES_UPLOAD_TOOL` to `drafts`. The draft tools then accept `file_paths` (same `SLACK_MCP_FILES_UPLOAD_PATHS` allowlist and path checks). The upload names no channel, so the files stay private until the draft is sent; their IDs are added to the draft's `file_ids`. `drafts_update` replaces the draft's files with `file_ids` plus the uploads, so pass the existing `FileIDs` from `drafts_list` to keep them. If the draft call fails after the upload, the private file stays behind and a retry uploads it again. In this mode a scheduled draft (`date_scheduled`, or an already scheduled draft being updated) cannot carry any file, `file_paths` or `file_ids`, because Slack sends it without review; set `true` to allow that.
+For a draft-only configuration, see [Drafts with attachments](#drafts-with-attachments).
 
 **Example 4: Enable native message forwarding**
 
@@ -368,7 +370,7 @@ Expose only specific tools:
 }
 ```
 
-#### Behavior Matrix
+### Behavior Matrix
 
 | `ENABLED_TOOLS` | Tool-specific env var | Write tool registered? | Channel restrictions |
 |-----------------|----------------------|------------------------|---------------------|
@@ -378,3 +380,35 @@ Expose only specific tools:
 | includes tool   | not set              | Yes                    | None                |
 | includes tool   | `C123,C456`          | Yes                    | Only listed channels |
 | excludes tool   | any                  | No                     | N/A                 |
+
+## Drafts with attachments
+
+To prepare a draft for review, enable draft writes for its destination and choose a directory on the server. Replace the sample channel and path with your own values.
+
+```sh
+export SLACK_MCP_DRAFTS_TOOL=C123ABC
+export SLACK_MCP_FILES_UPLOAD_TOOL=drafts
+export SLACK_MCP_FILES_UPLOAD_PATHS=/absolute/reports
+```
+
+| Upload mode | Message uploads | Draft uploads |
+| --- | --- | --- |
+| Unset, `false` or unrecognized | No | No |
+| `drafts` | No | Yes |
+| `true`, `1` or `yes` | Yes | Yes |
+
+Since v1.10.0, existing installations using `true`, `1` or `yes` also allow uploads on enabled draft tools. In `drafts` mode, scheduled drafts cannot include `file_paths` or `file_ids` because Slack sends them automatically.
+
+Pass these arguments to `drafts_create` to attach a private file and mention a teammate.
+
+```json
+{
+  "channel_id": "C123ABC",
+  "text": "Please review the report, <@U123ABC>.",
+  "file_paths": ["/absolute/reports/summary.pdf"]
+}
+```
+
+Use `drafts_list` before editing. Pass `DraftID` and `LastUpdatedTs` as `draft_id` and `client_last_updated_ts` to `drafts_update` along with the destination and text. Keep the mention tokens in the text. For labeled links the CSV shows only the label, so supply the URL again to preserve the link.
+
+Updating replaces all attachments. Pass the comma-separated `FileIDs` as `file_ids` to keep them. New uploads follow those IDs. Files stay private until the draft is sent. If a draft write fails after upload, a private file may remain unattached. Retrying uploads the file again.

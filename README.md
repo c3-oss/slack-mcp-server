@@ -8,9 +8,9 @@
 
 Connect an MCP client to Slack over stdio, SSE or HTTP. Browse threads, search messages and review unread conversations.
 
-> [!IMPORTANT]  
+> [!IMPORTANT]
 > We need your support! Each month, over 30,000 engineers visit this repository, and more than 9,000 are already using it.
-> 
+>
 > If you appreciate the work our [contributors](https://github.com/c3-oss/slack-mcp-server/graphs/contributors) have put into this project, please consider giving the repository a star.
 
 [tests-shield]: https://img.shields.io/github/actions/workflow/status/c3-oss/slack-mcp-server/unit-tests.yaml?label=tests&logo=github&style=flat-square
@@ -58,6 +58,10 @@ Releases after that tag are published by c3-oss. The Go module is `github.com/c3
 - **v1.5.0:** `conversations_forward_message` forwards a message through Slack `chat.shareMessage`. It requires `xoxc`/`xoxd` authentication and stays off unless `SLACK_MCP_FORWARD_MESSAGE_TOOL` allows the destination.
 - **v1.6.0:** `drafts_list`, `drafts_create`, `drafts_update`, and `drafts_delete` require `xoxc`/`xoxd` authentication. Write tools stay off unless `SLACK_MCP_DRAFTS_TOOL` allows the channel. A `date_scheduled` draft is sent by Slack, and that destination must also be allowed by the same rule as `conversations_add_message` (`SLACK_MCP_ADD_MESSAGE_TOOL`).
 - **v1.7.0:** `saved_list` lists Saved and To-dos. `drafts_list` returns one row per destination, nested rich text, and later pages. Go modules include the `golang.org/x/net` fix, and the container image builds with Go 1.26.
+- **v1.8.0** added channel-specific controls for editing and deleting messages.
+- **v1.9.0** added Slack mentions to drafts. Listing and updating a draft preserves those mentions.
+- **v1.10.0** added private file uploads to drafts. See [Drafts with attachments](docs/03-configuration-and-usage.md#drafts-with-attachments) for the upload modes and an example.
+- **v1.10.1** updates the Slack and MCP libraries, other Go dependencies and the Docker login action. The [documentation index](docs/README.md) links to setup and usage guides.
 
 
 ## Tools
@@ -309,7 +313,7 @@ Create a draft addressed to a channel, DM, or thread. The draft appears in the c
   - `thread_ts` (string, optional): Parent message timestamp, to draft a thread reply.
   - `broadcast` (boolean, default `false`): Also send the thread reply to the channel when posted. Only used with `thread_ts`.
   - `file_ids` (string, optional): Comma-separated IDs of already uploaded files to attach.
-  - `file_paths` (array of strings, optional): Absolute paths of local files to upload and attach. Available when `SLACK_MCP_FILES_UPLOAD_TOOL` is `drafts`, `true`, `1`, or `yes`; every file must be inside a directory listed in `SLACK_MCP_FILES_UPLOAD_PATHS`. The upload names no channel, so the files stay private until the draft is sent. Their IDs are added to `file_ids`. If the draft call fails after the upload (for example a stale `client_last_updated_ts`), the uploaded file stays behind as a private, unattached file and a retry uploads it again. With `SLACK_MCP_FILES_UPLOAD_TOOL=drafts`, a draft with `date_scheduled` cannot carry any file (`file_paths` or `file_ids`), because Slack sends it without review; use `true` to allow that.
+  - `file_paths` (optional array of strings) accepts absolute paths inside allowed directories. See [Drafts with attachments](docs/03-configuration-and-usage.md#drafts-with-attachments) for upload modes, retention and scheduling rules.
   - `date_scheduled` (string, optional): Unix timestamp in seconds. **Slack sends the draft automatically at this time**, so the channel must also be allowed by `SLACK_MCP_ADD_MESSAGE_TOOL` (or `conversations_add_message` must be explicitly enabled).
 
 ### 22. drafts_update
@@ -321,11 +325,11 @@ Replace the text and destination of an existing draft. Returns the updated draft
   - `draft_id` (string, required): `DraftID` from `drafts_list` output.
   - `client_last_updated_ts` (string, required): `LastUpdatedTs` from `drafts_list` output. Padding to Slack's 7-decimal precision is automatic.
   - `channel_id` (string, required): Destination channel ID or `#name`/`@username`.
-  - `text` (string, required): New draft text. The same Slack-style tokens as in `drafts_create` become mentions. `drafts_list` returns mentions as these tokens, so passing a listed text back keeps them.
+  - `text` (string, required): New draft text. To keep existing attachments, pass their IDs in `file_ids`. The same Slack-style tokens as in `drafts_create` become mentions. `drafts_list` returns mentions as these tokens, so passing a listed text back keeps them.
   - `thread_ts` (string, optional): Parent message timestamp, to make it a thread reply.
   - `broadcast` (boolean, default `false`): Also send the thread reply to the channel when posted. Only used with `thread_ts`.
   - `file_ids` (string, optional): Comma-separated IDs of already uploaded files to attach.
-  - `file_paths` (array of strings, optional): Absolute paths of local files to upload and attach. Available when `SLACK_MCP_FILES_UPLOAD_TOOL` is `drafts`, `true`, `1`, or `yes`; every file must be inside a directory listed in `SLACK_MCP_FILES_UPLOAD_PATHS`. The upload names no channel, so the files stay private until the draft is sent. Their IDs are added to `file_ids`. The draft's files are replaced by `file_ids` plus these uploads, so pass the existing `FileIDs` from `drafts_list` to keep the files already on the draft. If the draft call fails after the upload (for example a stale `client_last_updated_ts`), the uploaded file stays behind as a private, unattached file and a retry uploads it again. With `SLACK_MCP_FILES_UPLOAD_TOOL=drafts`, an already scheduled draft cannot be updated with any file (`file_paths` or `file_ids`), because Slack sends it without review; use `true` to allow that.
+  - `file_paths` (optional array of strings) accepts absolute paths inside allowed directories. See [Drafts with attachments](docs/03-configuration-and-usage.md#drafts-with-attachments) for upload modes, retention and scheduling rules.
 
 ### 23. drafts_delete
 Delete a draft. With an allow-all `SLACK_MCP_DRAFTS_TOOL` policy and an explicit `client_last_updated_ts`, the draft is deleted directly. Otherwise it is looked up first, and deletion is refused when the draft is not found, its destination is unknown, or any of its destination channels is not allowed.
@@ -369,6 +373,8 @@ Fetches a CSV directory of all users in the workspace.
 
 
 ## Setup guide
+
+[Documentation index](docs/README.md) · [Tool reference](#tools)
 
 - [Authentication Setup](docs/01-authentication-setup.md)
 - [Installation](docs/02-installation.md)
@@ -423,7 +429,7 @@ Fetches a CSV directory of all users in the workspace.
 
 ```bash
 # Run the inspector with stdio transport
-npx @modelcontextprotocol/inspector go run mcp/mcp-server.go --transport stdio
+npx @modelcontextprotocol/inspector go run ./cmd/slack-mcp-server --transport stdio
 
 # View logs
 tail -n 20 -f ~/Library/Logs/Claude/mcp*.log
@@ -434,15 +440,6 @@ tail -n 20 -f ~/Library/Logs/Claude/mcp*.log
 
 - Never share API tokens
 - Keep .env files secure and private
-
-
-## Documentation map
-
-[Documentation index](docs/README.md)
-
-- [Installation](docs/02-installation.md)
-- [Configure your MCP client](docs/03-configuration-and-usage.md)
-- [Tool reference](#tools)
 
 
 ## License
