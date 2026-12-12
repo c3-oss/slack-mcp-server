@@ -79,6 +79,11 @@ type DraftInput struct {
 	Blocks []slack.Block
 }
 
+// MatchesTimestamp compares the client's timestamp at Slack's draft precision.
+func (d Draft) MatchesTimestamp(ts string) bool {
+	return padDraftTs(d.LastUpdatedTs) == padDraftTs(ts)
+}
+
 func padDraftTs(ts string) string {
 	if i := strings.IndexByte(ts, '.'); i >= 0 {
 		return ts[:i+1] + ts[i+1:] + strings.Repeat("0", max(0, 7-len(ts[i+1:])))
