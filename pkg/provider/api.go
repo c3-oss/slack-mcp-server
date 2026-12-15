@@ -798,6 +798,28 @@ func newWithXOXP(transport string, authProvider auth.ValueAuth, logger *zap.Logg
 	return ap
 }
 
+// NewWithClient returns a provider that talks to Slack through client, with
+// empty users and channels caches that count as ready. It is meant for tests
+// and for programs that embed the handlers with their own client.
+func NewWithClient(transport string, client SlackAPI, logger *zap.Logger) *ApiProvider {
+	ap := &ApiProvider{
+		transport:   transport,
+		client:      client,
+		logger:      logger,
+		rateLimiter: limiter.Tier2.Limiter(),
+	}
+	ap.usersSnapshot.Store(&UsersCache{
+		Users:    make(map[string]slack.User),
+		UsersInv: make(map[string]string),
+	})
+	ap.channelsSnapshot.Store(&ChannelsCache{
+		Channels:    make(map[string]Channel),
+		ChannelsInv: make(map[string]string),
+	})
+	ap.SkipCache()
+	return ap
+}
+
 func newWithXOXB(transport string, authProvider auth.ValueAuth, logger *zap.Logger) *ApiProvider {
 	// Bot tokens do not support demo mode, but otherwise share the same
 	// initialization logic as user OAuth tokens.
@@ -1399,6 +1421,37 @@ func (ap *ApiProvider) ProvideUsersMap() *UsersCache {
 func (ap *ApiProvider) ProvideChannelsMaps() *ChannelsCache {
 	// Atomic load - no lock needed, snapshot is immutable
 	return ap.channelsSnapshot.Load()
+}
+
+// RememberChannel adds one channel to the in-memory channels cache, for
+// example a direct message that was just opened and is not in the cache yet.
+// It publishes a new snapshot, so readers of the old one are not affected. The
+// next refresh replaces the cache with what Slack lists.
+func (ap *ApiProvider) RememberChannel(channel Channel) {
+	for {
+		current := ap.channelsSnapshot.Load()
+		next := &ChannelsCache{
+			Channels:    map[string]Channel{},
+			ChannelsInv: map[string]string{},
+		}
+		if current != nil {
+			next.Channels = make(map[string]Channel, len(current.Channels)+1)
+			next.ChannelsInv = make(map[string]string, len(current.ChannelsInv)+1)
+			for id, c := range current.Channels {
+				next.Channels[id] = c
+			}
+			for name, id := range current.ChannelsInv {
+				next.ChannelsInv[name] = id
+			}
+		}
+		next.Channels[channel.ID] = channel
+		if channel.Name != "" {
+			next.ChannelsInv[channel.Name] = channel.ID
+		}
+		if ap.channelsSnapshot.CompareAndSwap(current, next) {
+			return
+		}
+	}
 }
 
 func (ap *ApiProvider) IsReady() (bool, error) {
