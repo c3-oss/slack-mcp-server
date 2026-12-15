@@ -117,6 +117,7 @@ func TestValidToolNames(t *testing.T) {
 			ToolUsergroupsUpdate:            true,
 			ToolUsergroupsUsersUpdate:       true,
 			ToolUsersSearch:                 true,
+			ToolUsersSetStatus:              true,
 			ToolSavedList:                   true,
 			ToolSavedUpdate:                 true,
 			ToolSavedClearCompleted:         true,
@@ -154,6 +155,7 @@ func TestValidToolNames(t *testing.T) {
 		assert.Equal(t, "usergroups_update", ToolUsergroupsUpdate)
 		assert.Equal(t, "usergroups_users_update", ToolUsergroupsUsersUpdate)
 		assert.Equal(t, "users_search", ToolUsersSearch)
+		assert.Equal(t, "users_set_status", ToolUsersSetStatus)
 		assert.Equal(t, "saved_list", ToolSavedList)
 		assert.Equal(t, "saved_update", ToolSavedUpdate)
 		assert.Equal(t, "saved_clear_completed", ToolSavedClearCompleted)
@@ -586,6 +588,25 @@ func TestUnitMessageToolRegistration(t *testing.T) {
 	tools = registered(ToolConversationsDeleteMessage)
 	assert.Contains(t, tools, ToolConversationsDeleteMessage)
 	assert.NotContains(t, tools, ToolConversationsEditMessage)
+}
+
+func TestUnitStatusToolRegistration(t *testing.T) {
+	t.Setenv("SLACK_MCP_XOXP_TOKEN", "demo")
+	t.Setenv("SLACK_MCP_STATUS_TOOL", "")
+	logger := zap.NewNop()
+	p := provider.New("stdio", logger)
+	registered := func(names ...string) map[string]*server.ServerTool {
+		return NewMCPServer(p, logger, names).server.ListTools()
+	}
+	assert.NotContains(t, registered(), ToolUsersSetStatus)
+	assert.Contains(t, registered(ToolUsersSetStatus), ToolUsersSetStatus)
+	for _, value := range []string{"false", "0", "no"} {
+		t.Setenv("SLACK_MCP_STATUS_TOOL", value)
+		assert.NotContains(t, registered(), ToolUsersSetStatus, value)
+	}
+	t.Setenv("SLACK_MCP_STATUS_TOOL", "true")
+	assert.Contains(t, registered(), ToolUsersSetStatus)
+	assert.NotContains(t, registered(ToolUsersSearch), ToolUsersSetStatus)
 }
 
 func TestUnitDraftFilesUploadToolSchema(t *testing.T) {
