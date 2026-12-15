@@ -41,6 +41,7 @@ Connect an MCP client to Slack over stdio, SSE or HTTP. Browse threads, search m
 - **Safe Message Posting**: The `conversations_add_message` tool is disabled by default for safety. Enable it via an environment variable, with optional channel restrictions.
 - **Native Message Forwarding**: The `conversations_forward_message` tool uses Slack's native embedded quote card without exposing the source permalink in message text. It requires browser session (`xoxc`/`xoxd`) authentication and is disabled by default.
 - **Draft Messages**: The `drafts_list`, `drafts_create`, `drafts_update`, and `drafts_delete` tools manage Slack drafts. They require browser session (`xoxc`/`xoxd`) authentication, and the write tools are disabled by default.
+- **Own status**: The `users_set_status` tool sets or clears your Slack status, with an optional expiry. It is disabled by default.
 - **DM and Group DM support**: Retrieve direct messages and group direct messages.
 - **Embedded user information**: Embed user information in messages, for better context.
 - **Cache support**: Cache users and channels for faster access.
@@ -177,6 +178,22 @@ Search for users by name, email, or display name. Returns user details and DM ch
   - `Email`: User's email address
   - `Title`: User's job title
   - `DMChannelID`: DM channel ID if available in cache (for quick messaging)
+
+### users_set_status
+Set or clear your own Slack status (the emoji and short text next to your name) through `users.profile.set`. Returns the status Slack reports after the change.
+
+> **Note:** This tool is disabled by default; enable it with `SLACK_MCP_STATUS_TOOL=true` or list `users_set_status` in `SLACK_MCP_ENABLED_TOOLS`. Browser session tokens (`xoxc`/`xoxd`) work as they are. A user token (`xoxp`) needs the `users.profile:write` scope. Bot tokens (`xoxb`) cannot set a status, so the tool is not registered for them.
+
+- **Parameters:**
+  - `status_text` (string, optional): Status text, at most 100 characters.
+  - `status_emoji` (string, optional): Emoji code such as `:palm_tree:`. With text only, Slack shows `:speech_balloon:`.
+  - `expires_in_minutes` (number, optional): Clear the status after this many minutes from now (a whole number, up to one year). `0` or omitted means it never expires.
+  - `expires_at` (number, optional): Clear the status at this Unix time in seconds, in the future. Use either this or `expires_in_minutes`.
+  - `clear` (boolean, default: false): Remove the current status. Cannot be combined with the other parameters.
+
+  At least one of `status_text`, `status_emoji` or `clear` is required.
+
+- **Returns:** CSV with fields `StatusText`, `StatusEmoji` and `StatusExpiration` (RFC 3339, empty when the status does not expire).
 
 ### 10. usergroups_list:
 List all user groups (subteams) in the workspace.
@@ -402,6 +419,7 @@ Fetches a CSV directory of all users in the workspace.
 | `SLACK_MCP_EDIT_MESSAGE_TOOL` | No | unset | Enable message editing for listed channel IDs (e.g. `C123,D456`), all except `!`-prefixed IDs, or all channels with `true` or `1`. |
 | `SLACK_MCP_DELETE_MESSAGE_TOOL` | No | unset | Enable message deletion independently, using the same syntax as editing. |
 | `SLACK_MCP_FORWARD_MESSAGE_TOOL`  | No        | `nil`                     | Enable native forwarding via `conversations_forward_message` for `xoxc`/`xoxd` sessions. Set to `true` for all destination channels, a comma-separated destination-channel allowlist, or a `!`-prefixed denylist. If empty, the tool is only registered when explicitly listed in `SLACK_MCP_ENABLED_TOOLS`. |
+| `SLACK_MCP_STATUS_TOOL`           | No        | `nil`                     | Enable `users_set_status` to set or clear your own Slack status by setting it to `true`, `1` or `yes`. Works with `xoxc`/`xoxd` sessions; `xoxp` needs the `users.profile:write` scope and `xoxb` cannot set a status. If empty, the tool is only registered when explicitly listed in `SLACK_MCP_ENABLED_TOOLS`. |
 | `SLACK_MCP_ADD_MESSAGE_MARK`      | No        | `nil`                     | When `conversations_add_message` is enabled (via `SLACK_MCP_ADD_MESSAGE_TOOL` or `SLACK_MCP_ENABLED_TOOLS`), setting this to `true` will automatically mark sent messages as read.                                                                                                        |
 | `SLACK_MCP_ADD_MESSAGE_UNFURLING` | No        | `nil`                     | For messages without `file_paths`, enable Slack link unfurling or set a comma-separated domain whitelist such as `github.com,slack.com`. If text contains whitelisted and unknown domains, unfurling is disabled.                                                |
 | `SLACK_MCP_FILES_UPLOAD_TOOL`     | No        | `nil`                     | Enable the `file_paths` parameter: `true`, `1`, or `yes` for `conversations_add_message`, `drafts_create` and `drafts_update`; `drafts` for the two draft tools only. Empty or any other value disables uploads.                                                                                                                   |
@@ -413,7 +431,7 @@ Fetches a CSV directory of all users in the workspace.
 | `SLACK_MCP_CHANNELS_CACHE`        | No        | `~/Library/Caches/slack-mcp-server/channels_cache_v2.json` (macOS)<br>`~/.cache/slack-mcp-server/channels_cache_v2.json` (Linux)<br>`%LocalAppData%/slack-mcp-server/channels_cache_v2.json` (Windows) | Path to the channels cache file. Used to cache Slack channel information to avoid repeated API calls on startup. |
 | `SLACK_MCP_LOG_LEVEL`             | No        | `info`                    | Log-level for stdout or stderr. Valid values are: `debug`, `info`, `warn`, `error`, `panic` and `fatal`                                                                                                                                                                                   |
 | `SLACK_MCP_GOVSLACK`              | No        | `nil`                     | Set to `true` to enable [GovSlack](https://slack.com/solutions/govslack) mode. Routes API calls to `slack-gov.com` endpoints instead of `slack.com` for FedRAMP-compliant government workspaces.                                                                                          |
-| `SLACK_MCP_ENABLED_TOOLS`         | No        | `nil`                     | Comma-separated list of tools to register. If empty, all read-only tools and usergroups tools are registered; write tools (`conversations_add_message`, `conversations_edit_message`, `conversations_delete_message`, `conversations_forward_message`, `reactions_add`, `reactions_remove`, `attachment_get_data`, `drafts_create`, `drafts_update`, `drafts_delete`) require their specific env var OR must be explicitly listed here. An explicitly listed message tool allows all channels when its own channel policy is empty. Configured channel restrictions still apply. Available tools: `conversations_history`, `conversations_replies`, `conversations_add_message`, `conversations_edit_message`, `conversations_delete_message`, `conversations_forward_message`, `reactions_add`, `reactions_remove`, `attachment_get_data`, `conversations_search_messages`, `conversations_unreads`, `conversations_mark`, `conversations_leave`, `conversations_join`, `channels_list`, `channels_me`, `usergroups_list`, `usergroups_me`, `usergroups_create`, `usergroups_update`, `usergroups_users_update`, `users_search`, `saved_list`, `saved_update`, `saved_clear_completed`, `drafts_list`, `drafts_create`, `drafts_update`, `drafts_delete`. |
+| `SLACK_MCP_ENABLED_TOOLS`         | No        | `nil`                     | Comma-separated list of tools to register. If empty, all read-only tools and usergroups tools are registered; write tools (`conversations_add_message`, `conversations_edit_message`, `conversations_delete_message`, `conversations_forward_message`, `reactions_add`, `reactions_remove`, `attachment_get_data`, `users_set_status`, `drafts_create`, `drafts_update`, `drafts_delete`) require their specific env var OR must be explicitly listed here. An explicitly listed message tool allows all channels when its own channel policy is empty. Configured channel restrictions still apply. Available tools: `conversations_history`, `conversations_replies`, `conversations_add_message`, `conversations_edit_message`, `conversations_delete_message`, `conversations_forward_message`, `reactions_add`, `reactions_remove`, `attachment_get_data`, `conversations_search_messages`, `conversations_unreads`, `conversations_mark`, `conversations_leave`, `conversations_join`, `channels_list`, `channels_me`, `usergroups_list`, `usergroups_me`, `usergroups_create`, `usergroups_update`, `usergroups_users_update`, `users_search`, `users_set_status`, `saved_list`, `saved_update`, `saved_clear_completed`, `drafts_list`, `drafts_create`, `drafts_update`, `drafts_delete`. |
 
 *You need one of: `xoxp` (user), `xoxb` (bot), or both `xoxc`/`xoxd` tokens for authentication.
 
