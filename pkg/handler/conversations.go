@@ -309,7 +309,11 @@ func (ch *ConversationsHandler) ConversationsAddMessageHandler(ctx context.Conte
 	return mcp.NewToolResultText(fmt.Sprintf("Successfully posted message to channel %s (ts=%s)", respChannel, respTimestamp)), nil
 }
 
-func (ch *ConversationsHandler) authorizedMessageChannel(ctx context.Context, request mcp.CallToolRequest, name, env string) (string, error) {
+// authorizedMessageChannel resolves channel_id and applies the tool's channel
+// policy to the resulting ID. With mayOpenDM, a person without a direct message
+// yet gets one opened (see resolveWriteChannelID); edit and delete target
+// existing messages and never open one.
+func (ch *ConversationsHandler) authorizedMessageChannel(ctx context.Context, request mcp.CallToolRequest, name, env string, mayOpenDM bool) (string, error) {
 	policy, err := writeToolPolicy(name, env)
 	if err != nil {
 		return "", err
@@ -318,7 +322,13 @@ func (ch *ConversationsHandler) authorizedMessageChannel(ctx context.Context, re
 	if channel == "" {
 		return "", errors.New("channel_id is required")
 	}
-	channel, err = ch.resolveChannelID(ctx, channel)
+	if mayOpenDM {
+		channel, err = ch.resolveWriteChannelID(ctx, channel, func(id string) bool {
+			return isChannelAllowedForConfig(id, policy)
+		})
+	} else {
+		channel, err = ch.resolveChannelID(ctx, channel)
+	}
 	if err != nil {
 		return "", err
 	}
@@ -336,7 +346,7 @@ func (ch *ConversationsHandler) messageTarget(ctx context.Context, request mcp.C
 	if !slackMessageTimestampPattern.MatchString(ts) {
 		return "", "", errors.New("timestamp must use Slack's 1234567890.123456 format")
 	}
-	channel, err := ch.authorizedMessageChannel(ctx, request, name, env)
+	channel, err := ch.authorizedMessageChannel(ctx, request, name, env, false)
 	return channel, ts, err
 }
 
@@ -2220,7 +2230,7 @@ func (ch *ConversationsHandler) parseParamsToolConversations(ctx context.Context
 }
 
 func (ch *ConversationsHandler) parseParamsToolAddMessage(ctx context.Context, request mcp.CallToolRequest) (*addMessageParams, error) {
-	channel, err := ch.authorizedMessageChannel(ctx, request, addMessageToolForGate, addMessageToolEnv)
+	channel, err := ch.authorizedMessageChannel(ctx, request, addMessageToolForGate, addMessageToolEnv, true)
 	if err != nil {
 		return nil, err
 	}

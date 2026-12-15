@@ -62,14 +62,16 @@ type DraftsHandler struct {
 	slack          func() draftsAPI
 	logger         *zap.Logger
 	channelName    func(channelID string) string
-	resolveChannel func(ctx context.Context, channel string) (string, error)
+	resolveChannel func(ctx context.Context, channel string, permits func(channelID string) bool) (string, error)
 	// uploadFiles uploads validated local files without sharing them anywhere
 	// and returns their Slack file IDs.
 	uploadFiles func(ctx context.Context, files []uploadFile) ([]string, error)
 }
 
 // NewDraftsHandler wires the draft tools to the API provider and reuses the
-// conversations handler for #channel / @user resolution.
+// conversations handler for #channel / @user resolution. A draft to a person
+// without a direct message opens one, like sending a message does, unless the
+// drafts policy is an allowlist.
 func NewDraftsHandler(apiProvider *provider.ApiProvider, logger *zap.Logger, convHandler *ConversationsHandler) *DraftsHandler {
 	return &DraftsHandler{
 		slack:  func() draftsAPI { return apiProvider.Slack() },
@@ -82,7 +84,7 @@ func NewDraftsHandler(apiProvider *provider.ApiProvider, logger *zap.Logger, con
 			}
 			return channelID
 		},
-		resolveChannel: convHandler.resolveChannelID,
+		resolveChannel: convHandler.resolveWriteChannelID,
 		uploadFiles: func(ctx context.Context, files []uploadFile) ([]string, error) {
 			return uploadPrivateFiles(ctx, apiProvider.Slack(), files)
 		},
@@ -208,7 +210,8 @@ func (h *DraftsHandler) DraftsCreateHandler(ctx context.Context, request mcp.Cal
 	if err != nil {
 		return nil, err
 	}
-	channelID, err := h.resolveAllowedChannel(ctx, draftsCreateTool, policy, channel)
+	scheduled := request.GetString("date_scheduled", "") != ""
+	channelID, err := h.resolveAllowedChannel(ctx, draftsCreateTool, policy, channel, scheduled)
 	if err != nil {
 		return nil, err
 	}
@@ -262,15 +265,22 @@ func (h *DraftsHandler) DraftsUpdateHandler(ctx context.Context, request mcp.Cal
 	if err != nil {
 		return nil, err
 	}
-	channelID, err := h.resolveAllowedChannel(ctx, draftsUpdateTool, policy, channel)
-	if err != nil {
-		return nil, err
+	// A destination given as an ID is checked at once, as before.
+	if !strings.HasPrefix(channel, "#") && !strings.HasPrefix(channel, "@") &&
+		!policyAllowsAll(policy) && !isChannelAllowedForConfig(channel, policy) {
+		return nil, channelNotAllowedError(draftsUpdateTool, channel, policy)
 	}
 	existing, err := h.findDraft(ctx, draftID)
 	if err != nil {
 		return nil, err
 	}
 	if err := checkDraftDestinations(draftsUpdateTool, policy, existing); err != nil {
+		return nil, err
+	}
+	// Resolving may open a direct message, so it comes after every check that
+	// does not need the destination ID.
+	channelID, err := h.resolveAllowedChannel(ctx, draftsUpdateTool, policy, channel, isScheduled(existing))
+	if err != nil {
 		return nil, err
 	}
 	if isScheduled(existing) {
@@ -427,9 +437,17 @@ func (h *DraftsHandler) walkDraftPages(ctx context.Context, isActive *bool, limi
 }
 
 // resolveAllowedChannel resolves #channel / @user references to an ID and
-// checks the resulting ID against the tool's channel policy.
-func (h *DraftsHandler) resolveAllowedChannel(ctx context.Context, toolName, policy, channel string) (string, error) {
-	channelID, err := h.resolveChannel(ctx, channel)
+// checks the resulting ID against the tool's channel policy. A scheduled draft
+// is sent by Slack, so for it a direct message is only opened when the
+// add-message policy could allow it too.
+func (h *DraftsHandler) resolveAllowedChannel(ctx context.Context, toolName, policy, channel string, scheduled bool) (string, error) {
+	permits := func(channelID string) bool {
+		if !policyAllowsAll(policy) && !isChannelAllowedForConfig(channelID, policy) {
+			return false
+		}
+		return !scheduled || checkSchedulingAllowed(channelID) == nil
+	}
+	channelID, err := h.resolveChannel(ctx, channel, permits)
 	if err != nil {
 		return "", err
 	}
