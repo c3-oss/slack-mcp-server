@@ -98,6 +98,7 @@ func TestValidToolNames(t *testing.T) {
 			ToolConversationsHistory:        true,
 			ToolConversationsReplies:        true,
 			ToolConversationsAddMessage:     true,
+			ToolConversationsOpen:           true,
 			ToolConversationsForwardMessage: true,
 			ToolConversationsEditMessage:    true,
 			ToolConversationsDeleteMessage:  true,
@@ -137,6 +138,7 @@ func TestValidToolNames(t *testing.T) {
 		assert.Equal(t, "conversations_history", ToolConversationsHistory)
 		assert.Equal(t, "conversations_replies", ToolConversationsReplies)
 		assert.Equal(t, "conversations_add_message", ToolConversationsAddMessage)
+		assert.Equal(t, "conversations_open", ToolConversationsOpen)
 		assert.Equal(t, "conversations_forward_message", ToolConversationsForwardMessage)
 		assert.Equal(t, "reactions_add", ToolReactionsAdd)
 		assert.Equal(t, "reactions_remove", ToolReactionsRemove)
@@ -586,6 +588,25 @@ func TestUnitMessageToolRegistration(t *testing.T) {
 	tools = registered(ToolConversationsDeleteMessage)
 	assert.Contains(t, tools, ToolConversationsDeleteMessage)
 	assert.NotContains(t, tools, ToolConversationsEditMessage)
+}
+
+func TestUnitOpenConversationToolRegistration(t *testing.T) {
+	t.Setenv("SLACK_MCP_XOXP_TOKEN", "demo")
+	t.Setenv("SLACK_MCP_OPEN_CONVERSATION_TOOL", "")
+	logger := zap.NewNop()
+	p := provider.New("stdio", logger)
+	registered := func(names ...string) map[string]*server.ServerTool {
+		return NewMCPServer(p, logger, names).server.ListTools()
+	}
+	assert.NotContains(t, registered(), ToolConversationsOpen)
+	assert.Contains(t, registered(ToolConversationsOpen), ToolConversationsOpen)
+	for _, value := range []string{"false", "0", "no"} {
+		t.Setenv("SLACK_MCP_OPEN_CONVERSATION_TOOL", value)
+		assert.NotContains(t, registered(), ToolConversationsOpen, value)
+	}
+	t.Setenv("SLACK_MCP_OPEN_CONVERSATION_TOOL", "true")
+	assert.Contains(t, registered(), ToolConversationsOpen)
+	assert.NotContains(t, registered(ToolConversationsAddMessage), ToolConversationsOpen)
 }
 
 func TestUnitDraftFilesUploadToolSchema(t *testing.T) {

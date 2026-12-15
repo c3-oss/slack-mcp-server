@@ -83,7 +83,7 @@ func newTestDraftsHandler(api *fakeDraftsAPI) *DraftsHandler {
 			}
 			return channelID
 		},
-		resolveChannel: func(_ context.Context, channel string) (string, error) {
+		resolveChannel: func(_ context.Context, channel string, _ func(string) bool) (string, error) {
 			switch channel {
 			case "#general":
 				return "C1", nil

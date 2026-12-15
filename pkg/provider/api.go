@@ -227,6 +227,7 @@ type SlackAPI interface {
 	RemoveReactionContext(ctx context.Context, name string, item slack.ItemRef) error
 	LeaveConversationContext(ctx context.Context, channelID string) (bool, error)
 	JoinConversationContext(ctx context.Context, channelID string) (*slack.Channel, string, []string, error)
+	OpenConversationContext(ctx context.Context, params *slack.OpenConversationParameters) (*slack.Channel, bool, bool, error)
 
 	// Used to get messages
 	GetConversationHistoryContext(ctx context.Context, params *slack.GetConversationHistoryParameters) (*slack.GetConversationHistoryResponse, error)
@@ -574,6 +575,10 @@ func (c *MCPSlackClient) CompleteUploadExternalContext(ctx context.Context, para
 	return c.slackClient.CompleteUploadExternalContext(ctx, params)
 }
 
+func (c *MCPSlackClient) OpenConversationContext(ctx context.Context, params *slack.OpenConversationParameters) (*slack.Channel, bool, bool, error) {
+	return c.slackClient.OpenConversationContext(ctx, params)
+}
+
 func (c *MCPSlackClient) AddReactionContext(ctx context.Context, name string, item slack.ItemRef) error {
 	return c.slackClient.AddReactionContext(ctx, name, item)
 }
@@ -795,6 +800,28 @@ func newWithXOXP(transport string, authProvider auth.ValueAuth, logger *zap.Logg
 		Channels:    make(map[string]Channel),
 		ChannelsInv: make(map[string]string),
 	})
+	return ap
+}
+
+// NewWithClient returns a provider that talks to Slack through client, with
+// empty users and channels caches that count as ready. It is meant for tests
+// and for programs that embed the handlers with their own client.
+func NewWithClient(transport string, client SlackAPI, logger *zap.Logger) *ApiProvider {
+	ap := &ApiProvider{
+		transport:   transport,
+		client:      client,
+		logger:      logger,
+		rateLimiter: limiter.Tier2.Limiter(),
+	}
+	ap.usersSnapshot.Store(&UsersCache{
+		Users:    make(map[string]slack.User),
+		UsersInv: make(map[string]string),
+	})
+	ap.channelsSnapshot.Store(&ChannelsCache{
+		Channels:    make(map[string]Channel),
+		ChannelsInv: make(map[string]string),
+	})
+	ap.SkipCache()
 	return ap
 }
 
@@ -1399,6 +1426,37 @@ func (ap *ApiProvider) ProvideUsersMap() *UsersCache {
 func (ap *ApiProvider) ProvideChannelsMaps() *ChannelsCache {
 	// Atomic load - no lock needed, snapshot is immutable
 	return ap.channelsSnapshot.Load()
+}
+
+// RememberChannel adds one channel to the in-memory channels cache, for
+// example a direct message that was just opened and is not in the cache yet.
+// It publishes a new snapshot, so readers of the old one are not affected. The
+// next refresh replaces the cache with what Slack lists.
+func (ap *ApiProvider) RememberChannel(channel Channel) {
+	for {
+		current := ap.channelsSnapshot.Load()
+		next := &ChannelsCache{
+			Channels:    map[string]Channel{},
+			ChannelsInv: map[string]string{},
+		}
+		if current != nil {
+			next.Channels = make(map[string]Channel, len(current.Channels)+1)
+			next.ChannelsInv = make(map[string]string, len(current.ChannelsInv)+1)
+			for id, c := range current.Channels {
+				next.Channels[id] = c
+			}
+			for name, id := range current.ChannelsInv {
+				next.ChannelsInv[name] = id
+			}
+		}
+		next.Channels[channel.ID] = channel
+		if channel.Name != "" {
+			next.ChannelsInv[channel.Name] = channel.ID
+		}
+		if ap.channelsSnapshot.CompareAndSwap(current, next) {
+			return
+		}
+	}
 }
 
 func (ap *ApiProvider) IsReady() (bool, error) {
