@@ -28,6 +28,7 @@ const (
 	ToolConversationsHistory        = "conversations_history"
 	ToolConversationsReplies        = "conversations_replies"
 	ToolConversationsAddMessage     = "conversations_add_message"
+	ToolConversationsOpen           = "conversations_open"
 	ToolConversationsEditMessage    = "conversations_edit_message"
 	ToolConversationsDeleteMessage  = "conversations_delete_message"
 	ToolConversationsForwardMessage = "conversations_forward_message"
@@ -60,6 +61,7 @@ var ValidToolNames = []string{
 	ToolConversationsHistory,
 	ToolConversationsReplies,
 	ToolConversationsAddMessage,
+	ToolConversationsOpen,
 	ToolConversationsEditMessage,
 	ToolConversationsDeleteMessage,
 	ToolConversationsForwardMessage,
@@ -265,6 +267,18 @@ func NewMCPServer(provider *provider.ApiProvider, logger *zap.Logger, enabledToo
 		messageToolOptions = append(messageToolOptions, messageContentOptions()...)
 		messageToolOptions = append(messageToolOptions, filesUploadToolOptions()...)
 		s.AddTool(mcp.NewTool(ToolConversationsAddMessage, messageToolOptions...), conversationsHandler.ConversationsAddMessageHandler)
+	}
+
+	if slices.Contains(enabledTools, ToolConversationsOpen) || (len(enabledTools) == 0 && handler.OpenConversationToolSwitchedOn()) {
+		s.AddTool(mcp.NewTool(ToolConversationsOpen,
+			mcp.WithDescription("Open or resume a direct message (1 user) or a group direct message (2 to 8 users) and return its channel ID, which conversations_add_message, drafts_create and the read tools accept as channel_id. Sending to @username or a user ID with conversations_add_message or drafts_create already opens a missing direct message; use this tool for a group direct message, or to get the channel ID first."),
+			mcp.WithTitleAnnotation("Open Conversation"),
+			mcp.WithIdempotentHintAnnotation(true),
+			mcp.WithString("users",
+				mcp.Required(),
+				mcp.Description("Comma-separated Slack user IDs, @handles or emails, e.g. 'U0123456,U0654321' or '@anna,@boris'. One user opens or resumes a direct message; two to eight open or resume a group direct message. A handle must match exactly one user, otherwise use the user ID."),
+			),
+		), conversationsHandler.ConversationsOpenHandler)
 	}
 
 	messageTargetOptions := []mcp.ToolOption{
