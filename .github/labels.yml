@@ -1,0 +1,62 @@
+# Labels of this repository. Apply with the labels.sh of the project-board skill.
+
+# Type
+- name: bug
+  color: "d73a4a"
+  description: Something isn't working
+- name: enhancement
+  color: "a2eeef"
+  description: New feature or request
+- name: documentation
+  color: "0075ca"
+  description: Improvements or additions to documentation
+- name: question
+  color: "d876e3"
+  description: Further information is requested
+
+# Priority
+- name: priority:P0
+  color: "b60205"
+  description: Critical, such as security, data loss or a blocked release
+- name: priority:P1
+  color: "d93f0b"
+  description: Important, next in line
+- name: priority:P2
+  color: "fbca04"
+  description: Can wait
+
+# Source
+- name: source:audit
+  color: "e4e7ec"
+  description: Found by an audit or a validation pass
+- name: source:tech-debt
+  color: "e4e7ec"
+  description: Known debt that we chose to track
+- name: source:agent
+  color: "e4e7ec"
+  description: Found by an agent during other work
+
+# Notice
+- name: needs-human
+  color: "bf1a7a"
+  description: Waits for the owner to decide
+
+# Scope
+- name: scope:tools
+  color: "c9d7f2"
+  description: The MCP tools and their answers
+- name: scope:slack
+  color: "c9d7f2"
+  description: Slack access, tokens, cache and limits
+- name: scope:transport
+  color: "c9d7f2"
+  description: stdio, SSE and HTTP
+- name: scope:release
+  color: "c9d7f2"
+  description: npm, Docker and releases
+- name: scope:testing
+  color: "c9d7f2"
+  description: Tests and CI
+- name: scope:docs
+  color: "c9d7f2"
+  description: README and guidance for agents
