@@ -3,7 +3,7 @@ module github.com/c3-oss/slack-mcp-server
 go 1.26.0
 
 require (
-	github.com/gocarina/gocsv v0.0.0-20240520201108-78e41c74b4b1
+	github.com/gocarina/gocsv v1.0.2
 	github.com/google/uuid v1.6.0
 	github.com/mark3labs/mcp-go v1.7.0
 	github.com/mattn/go-isatty v0.0.24
