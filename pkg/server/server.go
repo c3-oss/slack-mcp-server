@@ -47,6 +47,7 @@ const (
 	ToolUsergroupsUpdate            = "usergroups_update"
 	ToolUsergroupsUsersUpdate       = "usergroups_users_update"
 	ToolUsersSearch                 = "users_search"
+	ToolUsersSetStatus              = "users_set_status"
 	ToolSavedList                   = "saved_list"
 	ToolSavedUpdate                 = "saved_update"
 	ToolSavedClearCompleted         = "saved_clear_completed"
@@ -79,6 +80,7 @@ var ValidToolNames = []string{
 	ToolUsergroupsUpdate,
 	ToolUsergroupsUsersUpdate,
 	ToolUsersSearch,
+	ToolUsersSetStatus,
 	ToolSavedList,
 	ToolSavedUpdate,
 	ToolSavedClearCompleted,
@@ -420,6 +422,34 @@ func NewMCPServer(provider *provider.ApiProvider, logger *zap.Logger, enabledToo
 				mcp.Description("Maximum number of results to return (1-100). Default is 10."),
 			),
 		), conversationsHandler.UsersSearchHandler)
+	}
+
+	// Setting a status writes to the user's own profile. Bot tokens cannot do
+	// that, and a user token needs the users.profile:write scope.
+	if !provider.IsBotToken() && (slices.Contains(enabledTools, ToolUsersSetStatus) || (len(enabledTools) == 0 && handler.StatusToolSwitchedOn())) {
+		statusHandler := handler.NewStatusHandler(provider, logger)
+		s.AddTool(mcp.NewTool(ToolUsersSetStatus,
+			mcp.WithDescription("Set or clear the authenticated user's own Slack status (the emoji and short text shown next to the name) through users.profile.set. Returns the status after the change. Browser session tokens (xoxc/xoxd) work as they are; a user token (xoxp) needs the users.profile:write scope."),
+			mcp.WithTitleAnnotation("Set Status"),
+			mcp.WithDestructiveHintAnnotation(true),
+			mcp.WithIdempotentHintAnnotation(true),
+			mcp.WithString("status_text",
+				mcp.Description("Status text, at most 100 characters, e.g. 'On vacation'. With only an emoji, the text is left empty."),
+			),
+			mcp.WithString("status_emoji",
+				mcp.Description("Status emoji as a code, e.g. ':palm_tree:'. With only text, Slack shows ':speech_balloon:'."),
+			),
+			mcp.WithNumber("expires_in_minutes",
+				mcp.Description("Clear the status after this many minutes from now (a whole number, up to one year). 0 or omitted means it never expires. Do not combine with expires_at."),
+			),
+			mcp.WithNumber("expires_at",
+				mcp.Description("Clear the status at this Unix time in seconds, which must be in the future. 0 or omitted means it never expires. Do not combine with expires_in_minutes."),
+			),
+			mcp.WithBoolean("clear",
+				mcp.Description("If true, remove the current status. Cannot be combined with the other parameters."),
+				mcp.DefaultBool(false),
+			),
+		), statusHandler.UsersSetStatusHandler)
 	}
 
 	// Register unreads tool - gets all unread messages across channels efficiently.
